@@ -41,19 +41,77 @@ if (!sendMeGroupId || !receiveMeGroupId) {
     process.exit(1);
 }
 
-// Global socket reference
+// Global socket and reconnection references
 let sock;
 let outboundPollingInterval = null;
+let reconnectTimeout = null;
+let reconnectAttempt = 0;
+let isConnecting = false;
+
+function calculateReconnectDelay(attempt, baseDelay = 2000, maxDelay = 30000) {
+    const safeAttempt = Math.max(0, attempt || 0);
+    return Math.min(baseDelay * Math.pow(2, safeAttempt), maxDelay);
+}
+
+function shouldReconnectOnError(error) {
+    const statusCode = error?.output?.statusCode;
+    if (statusCode === DisconnectReason.loggedOut) {
+        return false;
+    }
+    return true;
+}
+
+function cleanupSocket() {
+    if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+    }
+    if (outboundPollingInterval) {
+        clearInterval(outboundPollingInterval);
+        outboundPollingInterval = null;
+    }
+    if (sock) {
+        try {
+            if (sock.ev && typeof sock.ev.flush === 'function') {
+                sock.ev.flush();
+            }
+            if (sock.ws && typeof sock.ws.close === 'function') {
+                sock.ws.close();
+            }
+            if (sock.ev && typeof sock.ev.removeAllListeners === 'function') {
+                sock.ev.removeAllListeners();
+            }
+        } catch (e) {
+            // Ignore socket cleanup errors
+        }
+    }
+}
+
+function scheduleReconnect(reason) {
+    if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+    }
+
+    const delay = calculateReconnectDelay(reconnectAttempt);
+    console.log(`🔄 Scheduling reconnect attempt #${reconnectAttempt + 1} in ${delay / 1000}s... (Reason: ${reason || 'unknown'})`);
+    reconnectAttempt++;
+
+    reconnectTimeout = setTimeout(async () => {
+        reconnectTimeout = null;
+        try {
+            await startClient();
+        } catch (err) {
+            console.error('❌ Reconnect attempt failed:', err?.message || err);
+            scheduleReconnect(err?.message || 'connection failed');
+        }
+    }, delay);
+}
 
 // Graceful shutdown
 async function gracefulShutdown() {
     console.log('\n🛑 Shutting down gracefully...');
-    if (sock) {
-        sock.ev.flush();
-    }
-    if (outboundPollingInterval) {
-        clearInterval(outboundPollingInterval);
-    }
+    cleanupSocket();
     process.exit(0);
 }
 process.on('SIGINT', gracefulShutdown);
@@ -115,6 +173,10 @@ async function processDeletionQueue() {
     isProcessingDeletions = true;
 
     while (deletionQueue.length > 0) {
+        if (!sock) {
+            console.warn('⚠️ Client not connected, pausing deletion queue...');
+            break;
+        }
         const key = deletionQueue.shift();
         try {
             await sock.sendMessage(key.remoteJid, { delete: key });
@@ -130,114 +192,137 @@ async function processDeletionQueue() {
 
 // --- CORE CONNECTION FUNCTION ---
 async function startClient() {
-    console.log('⏳ Initializing WhatsApp client (Baileys)...');
-    
-    // Auth state mapping
-    const { state, saveCreds } = await useMultiFileAuthState('.baileys_auth');
+    if (isConnecting) {
+        console.log('⏳ Already attempting to connect, skipping redundant call...');
+        return sock;
+    }
+    isConnecting = true;
 
-    sock = makeWASocket({
-        auth: state,
-        printQRInTerminal: true,
-        logger: pino({ level: 'silent' }), // Hide noisy Baileys logs
-        syncFullHistory: false, // Don't download all old chats to save RAM
-    });
-
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect, qr } = update;
+    try {
+        cleanupSocket();
+        console.log('⏳ Initializing WhatsApp client (Baileys)...');
         
-        if (qr) {
-            console.log('Generating QR code image...');
-            const qrPath = path.join(process.cwd(), 'qr.png');
-            QRCode.toFile(
-                qrPath,
-                qr,
-                { errorCorrectionLevel: 'H' },
-                (err) => {
-                    if (err) console.error('Failed to save QR code image', err);
-                    else console.log(`✅ QR Code saved to ${qrPath}! Please scan it.`);
-                }
-            );
-        }
+        // Auth state mapping
+        const { state, saveCreds } = await useMultiFileAuthState('.baileys_auth');
 
-        if (connection === 'close') {
-            const shouldReconnect = (lastDisconnect?.error instanceof Boom)?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log(`❌ Connection closed. Reconnecting: ${shouldReconnect}`, lastDisconnect?.error);
-            if (shouldReconnect) {
-                startClient();
-            } else {
-                console.log('❌ You are logged out. Please delete .baileys_auth folder and restart to scan QR code.');
-                process.exit(1);
+        sock = makeWASocket({
+            auth: state,
+            printQRInTerminal: true,
+            logger: pino({ level: 'silent' }), // Hide noisy Baileys logs
+            syncFullHistory: false, // Don't download all old chats to save RAM
+        });
+
+        sock.ev.on('creds.update', saveCreds);
+
+        sock.ev.on('connection.update', (update) => {
+            const { connection, lastDisconnect, qr } = update;
+            
+            if (qr) {
+                console.log('Generating QR code image...');
+                const qrPath = path.join(process.cwd(), 'qr.png');
+                QRCode.toFile(
+                    qrPath,
+                    qr,
+                    { errorCorrectionLevel: 'H' },
+                    (err) => {
+                        if (err) console.error('Failed to save QR code image', err);
+                        else console.log(`✅ QR Code saved to ${qrPath}! Please scan it.`);
+                    }
+                );
             }
-        } else if (connection === 'open') {
-            console.log('✅ Client is ready and connected!');
-            setupPostConnectionLogic();
-        }
-    });
 
-    // --- INBOUND SYNC LISTENER ("send me" -> IN_DIR) ---
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        console.log(`[DEBUG] Received messages.upsert of type: ${type}`);
-        
-        for (const msg of messages) {
-            if (!msg.message) continue;
+            if (connection === 'close') {
+                const shouldReconnect = shouldReconnectOnError(lastDisconnect?.error);
+                console.log(`❌ Connection closed. Reconnecting: ${shouldReconnect}`, lastDisconnect?.error?.message || lastDisconnect?.error);
+                if (shouldReconnect) {
+                    scheduleReconnect(lastDisconnect?.error?.message || 'connection closed');
+                } else {
+                    console.log('❌ You are logged out. Please delete .baileys_auth folder and restart to scan QR code.');
+                    cleanupSocket();
+                    process.exit(1);
+                }
+            } else if (connection === 'open') {
+                console.log('✅ Client is ready and connected!');
+                reconnectAttempt = 0; // Reset exponential backoff on successful connect
+                if (reconnectTimeout) {
+                    clearTimeout(reconnectTimeout);
+                    reconnectTimeout = null;
+                }
+                setupPostConnectionLogic();
+            }
+        });
+
+        // --- INBOUND SYNC LISTENER ("send me" -> IN_DIR) ---
+        sock.ev.on('messages.upsert', async ({ messages, type }) => {
+            console.log(`[DEBUG] Received messages.upsert of type: ${type}`);
             
-            const chatId = msg.key.remoteJid;
-            console.log(`[DEBUG] Message chatId: ${chatId} | FromMe: ${msg.key.fromMe}`);
-            
-            // Only listen to "send me" group
-            if (chatId === sendMeGroupId) {
-                const mediaData = getMessageMedia(msg);
+            for (const msg of messages) {
+                if (!msg.message) continue;
                 
-                if (mediaData) {
-                    console.log('📩 Detected media in "send me" group. Downloading...');
-                    try {
-                        // Download the decrypted binary stream
-                        const buffer = await downloadMediaMessage(
-                            msg,
-                            'buffer',
-                            {},
-                            { 
-                                logger: pino({ level: 'silent' }),
-                                reuploadRequest: sock.updateMediaMessage
-                            }
-                        );
+                const chatId = msg.key.remoteJid;
+                console.log(`[DEBUG] Message chatId: ${chatId} | FromMe: ${msg.key.fromMe}`);
+                
+                // Only listen to "send me" group
+                if (chatId === sendMeGroupId) {
+                    const mediaData = getMessageMedia(msg);
+                    
+                    if (mediaData) {
+                        console.log('📩 Detected media in "send me" group. Downloading...');
+                        try {
+                            // Download the decrypted binary stream
+                            const buffer = await downloadMediaMessage(
+                                msg,
+                                'buffer',
+                                {},
+                                { 
+                                    logger: pino({ level: 'silent' }),
+                                    reuploadRequest: sock.updateMediaMessage
+                                }
+                            );
 
-                        // Generate a unique filename based on the message ID or timestamp
-                        const ext = mime.getExtension(mediaData.content.mimetype || '') || 'bin';
-                        
-                        if (!isAllowedFile('dummy.' + ext)) {
-                            console.log(`⚠️ Ignoring unsupported inbound file type: .${ext}`);
-                            // Delete the unsupported message so it doesn't pile up
-                            deletionQueue.push(msg.key);
-                            processDeletionQueue();
-                            return;
-                        }
-
-                        if (buffer) {
-                            const uniqueId = msg.key.id ? msg.key.id.slice(-5) : Date.now();
-                            let baseFilename = mediaData.content.fileName || `download_${uniqueId}.${ext}`;
-
-                            let filePath = path.join(IN_DIR, baseFilename);
-                            if (fs.existsSync(filePath)) {
-                                filePath = path.join(IN_DIR, `${Date.now()}_${baseFilename}`);
+                            // Generate a unique filename based on the message ID or timestamp
+                            const ext = mime.getExtension(mediaData.content.mimetype || '') || 'bin';
+                            
+                            if (!isAllowedFile('dummy.' + ext)) {
+                                console.log(`⚠️ Ignoring unsupported inbound file type: .${ext}`);
+                                // Delete the unsupported message so it doesn't pile up
+                                deletionQueue.push(msg.key);
+                                processDeletionQueue();
+                                return;
                             }
 
-                            fs.writeFileSync(filePath, buffer);
-                            console.log(`✅ Saved file to IN_DIR: ${filePath}`);
+                            if (buffer) {
+                                const uniqueId = msg.key.id ? msg.key.id.slice(-5) : Date.now();
+                                let baseFilename = mediaData.content.fileName || `download_${uniqueId}.${ext}`;
 
-                            // Queue message for deletion
-                            deletionQueue.push(msg.key);
-                            processDeletionQueue();
+                                let filePath = path.join(IN_DIR, baseFilename);
+                                if (fs.existsSync(filePath)) {
+                                    filePath = path.join(IN_DIR, `${Date.now()}_${baseFilename}`);
+                                }
+
+                                fs.writeFileSync(filePath, buffer);
+                                console.log(`✅ Saved file to IN_DIR: ${filePath}`);
+
+                                // Queue message for deletion
+                                deletionQueue.push(msg.key);
+                                processDeletionQueue();
+                            }
+                        } catch (err) {
+                            console.error('❌ Failed to process incoming media:', err);
                         }
-                    } catch (err) {
-                        console.error('❌ Failed to process incoming media:', err);
                     }
                 }
             }
-        }
-    });
+        });
+
+        return sock;
+    } catch (err) {
+        console.error('❌ Failed to initialize WhatsApp client:', err.message || err);
+        scheduleReconnect(err.message || 'initialization failed');
+        return null;
+    } finally {
+        isConnecting = false;
+    }
 }
 
 const outboundQueue = [];
@@ -320,6 +405,10 @@ function setupPostConnectionLogic() {
 // --- OUTBOUND SYNC HANDLER (OUT_DIR -> "receive me") ---
 async function processOutboundFile(filePath, filename) {
     try {
+        if (!sock) {
+            console.warn(`⚠️ Cannot upload ${filename}: WhatsApp client is disconnected. Will retry later.`);
+            return;
+        }
         console.log(`📤 Uploading file: ${filename}`);
         const buffer = fs.readFileSync(filePath);
         
@@ -357,4 +446,20 @@ if (require.main === module) {
     startWatcher();
 }
 
-module.exports = { startWatcher, getSocket: () => sock };
+module.exports = {
+    startWatcher,
+    startClient,
+    getSocket: () => sock,
+    calculateReconnectDelay,
+    shouldReconnectOnError,
+    cleanupSocket,
+    scheduleReconnect,
+    getReconnectAttempt: () => reconnectAttempt,
+    resetReconnectState: () => {
+        if (reconnectTimeout) clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+        reconnectAttempt = 0;
+        isConnecting = false;
+    }
+};
+

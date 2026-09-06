@@ -4,7 +4,8 @@
   "description": "A tool to synchronize media between a WhatsApp group and a local filesystem",
   "main": "watcher.js",
   "scripts": {
-    "start": "node watcher.js"
+    "start": "node watcher.js",
+    "test": "mocha tests/reconnect.test.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0-rc14",
