@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
+const QRCode = require('qrcode');
 const { startWatcher, getSocket } = require('../watcher.js');
 
 test.describe.serial('True E2E WhatsApp Sync (Baileys)', () => {
@@ -174,7 +175,7 @@ test.describe.serial('True E2E WhatsApp Sync (Baileys)', () => {
         
         fs.writeFileSync(testFilePath, 'dummy marker content');
 
-        // Wait a few seconds for chokidar
+        // Wait a few seconds for the OUT_DIR poller
         await new Promise(r => setTimeout(r, 5000));
         
         // File should have been deleted by the whitelist scrubber because it's garbage
@@ -222,7 +223,7 @@ test.describe.serial('True E2E WhatsApp Sync (Baileys)', () => {
         const testFileName = `test_large_${Date.now()}.txt`;
         const testFilePath = path.join(OUT_DIR, testFileName);
         
-        // Simulate a slow file copy (streaming) to test chokidar's EBUSY polling resistance
+        // Simulate a slow file copy (streaming) to test the OUT_DIR poller's EBUSY resistance
         const stream = fs.createWriteStream(testFilePath);
         const chunkSize = 4 * 1024 * 1024; // 4MB chunks
         const totalChunks = 10; // 40MB total

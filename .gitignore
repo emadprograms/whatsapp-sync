@@ -68,7 +68,7 @@ typings/
 ._*
 .DS_Store
 
-# Test sessions
+# Old whatsapp-web.js sessions
 *session.json
 .wwebjs_auth/
 
@@ -84,4 +84,5 @@ typings/
 .planning/
 sync_download/
 test-results/
-.baileys_auth/
+.baileys_auth*/
+qr.png

@@ -4,6 +4,7 @@ const {
     DisconnectReason,
     downloadMediaMessage,
     fetchLatestWaWebVersion,
+    BufferJSON,
 } = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const pino = require('pino');
@@ -109,10 +110,114 @@ function scheduleReconnect(reason) {
     }, delay);
 }
 
+// --- CRASH-SAFE AUTH STATE ---
+// creds.json holds the linked device's identity keys and cannot be regenerated.
+// Baileys' useMultiFileAuthState writes it in place (truncate, then write), so an
+// exit/kill mid-write leaves a 0-byte file — and Baileys then silently swaps in a
+// brand-new unpaired identity, so nothing reaches either group and nothing is logged.
+const AUTH_DIR = '.baileys_auth';
+
+class AuthStateCorruptError extends Error {}
+
+const pendingAuthWrites = new Set();
+
+function trackAuthWrite(promise) {
+    pendingAuthWrites.add(promise);
+    const done = () => pendingAuthWrites.delete(promise);
+    promise.then(done, done);
+    return promise;
+}
+
+async function waitForPendingAuthWrites(timeoutMs = 5000) {
+    if (pendingAuthWrites.size === 0) return;
+    let timer;
+    await Promise.race([
+        Promise.allSettled([...pendingAuthWrites]),
+        new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+    clearTimeout(timer);
+}
+
+// Refuse a damaged creds.json instead of letting Baileys replace it with fresh creds
+// (which would also mix a new identity with stale sessions / group sender keys).
+function assertAuthStateUsable(folder) {
+    const credsPath = path.join(folder, 'creds.json');
+    let raw;
+    try {
+        raw = fs.readFileSync(credsPath, 'utf8');
+    } catch (err) {
+        if (err && err.code === 'ENOENT') return; // first run: fresh QR pairing
+        throw new AuthStateCorruptError(`${credsPath} could not be read: ${err?.message || err}`);
+    }
+    let creds;
+    try {
+        creds = JSON.parse(raw);
+    } catch (err) {
+        const size = typeof raw === 'string' ? raw.length : 0;
+        throw new AuthStateCorruptError(`${credsPath} is empty or corrupt (${size} bytes): ${err.message}`);
+    }
+    if (!creds || typeof creds !== 'object' || !creds.noiseKey || !creds.signedIdentityKey) {
+        throw new AuthStateCorruptError(`${credsPath} does not contain WhatsApp identity keys`);
+    }
+}
+
+async function renameWithRetry(from, to, attempts = 5) {
+    for (let i = 0; ; i++) {
+        try {
+            return await fs.promises.rename(from, to);
+        } catch (err) {
+            // Windows: the target can be briefly locked by antivirus/indexer
+            const transient = ['EPERM', 'EBUSY', 'EACCES'].includes(err.code);
+            if (!transient || i >= attempts - 1) throw err;
+            await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+        }
+    }
+}
+
+// Atomic replace: write + fsync a temp file, then rename over creds.json.
+// A kill at any point leaves either the previous or the new complete file.
+function createAtomicCredsSaver(folder, creds) {
+    const target = path.join(folder, 'creds.json');
+    const tmp = `${target}.tmp`;
+    let chain = Promise.resolve();
+    return function saveCreds() {
+        chain = chain
+            .then(async () => {
+                const handle = await fs.promises.open(tmp, 'w');
+                try {
+                    await handle.writeFile(JSON.stringify(creds, BufferJSON.replacer));
+                    await handle.sync();
+                } finally {
+                    await handle.close();
+                }
+                await renameWithRetry(tmp, target);
+            })
+            .catch((err) => console.error('❌ Failed to save WhatsApp credentials:', err?.message || err));
+        return trackAuthWrite(chain);
+    };
+}
+
+async function loadAuthStateSafely(folder) {
+    assertAuthStateUsable(folder);
+    const { state } = await useMultiFileAuthState(folder);
+    return {
+        state: {
+            creds: state.creds,
+            keys: {
+                get: (type, ids) => state.keys.get(type, ids),
+                // track session / sender-key writes so shutdown can wait for them
+                set: (data) => trackAuthWrite(state.keys.set(data)),
+            },
+        },
+        saveCreds: createAtomicCredsSaver(folder, state.creds),
+    };
+}
+
 // Graceful shutdown
 async function gracefulShutdown() {
     console.log('\n🛑 Shutting down gracefully...');
     cleanupSocket();
+    await waitForPendingAuthWrites(); // never exit in the middle of an auth-state write
     process.exit(0);
 }
 process.on('SIGINT', gracefulShutdown);
@@ -200,15 +305,16 @@ async function startClient(deps = {}) {
     isConnecting = true;
 
     const createSocket = deps.createSocket || makeWASocket;
-    const loadAuthState = deps.loadAuthState || useMultiFileAuthState;
+    const loadAuthState = deps.loadAuthState || loadAuthStateSafely;
     const fetchVersion = deps.fetchVersion || fetchLatestWaWebVersion;
+    const authDir = deps.authDir || AUTH_DIR;
 
     try {
         cleanupSocket();
         console.log('⏳ Initializing WhatsApp client (Baileys)...');
         
         // Auth state mapping
-        const { state, saveCreds } = await loadAuthState('.baileys_auth');
+        const { state, saveCreds } = await loadAuthState(authDir);
         const { version, isLatest, error: versionError } = await fetchVersion({
             signal: AbortSignal.timeout(10000),
         });
@@ -338,6 +444,16 @@ async function startClient(deps = {}) {
 
         return sock;
     } catch (err) {
+        if (err instanceof AuthStateCorruptError) {
+            // Retrying cannot help and a fresh identity would silently break both groups.
+            console.error(`❌ WhatsApp login data is damaged: ${err.message}`);
+            console.error(
+                `❌ This link cannot be recovered. Stop the app, rename or delete the "${authDir}" folder, ` +
+                'then run "npm start" again and scan the new QR code (qr.png) in WhatsApp > Linked devices.'
+            );
+            if (require.main === module) process.exit(1);
+            return null;
+        }
         console.error('❌ Failed to initialize WhatsApp client:', err.message || err);
         scheduleReconnect(err.message || 'initialization failed');
         return null;
@@ -475,6 +591,11 @@ module.exports = {
     shouldReconnectOnError,
     cleanupSocket,
     scheduleReconnect,
+    AuthStateCorruptError,
+    assertAuthStateUsable,
+    loadAuthStateSafely,
+    createAtomicCredsSaver,
+    waitForPendingAuthWrites,
     getReconnectAttempt: () => reconnectAttempt,
     resetReconnectState: () => {
         if (reconnectTimeout) clearTimeout(reconnectTimeout);

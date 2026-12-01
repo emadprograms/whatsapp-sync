@@ -5,11 +5,11 @@
   "main": "watcher.js",
   "scripts": {
     "start": "node watcher.js",
-    "test": "mocha tests/reconnect.test.js"
+    "test": "mocha tests/reconnect.test.js tests/auth-state.test.js",
+    "test:e2e": "playwright test tests/true-watcher.spec.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0-rc14",
-    "chokidar": "^3.5.3",
     "dotenv": "^16.0.3",
     "mime": "^3.0.0",
     "pino": "^10.3.1",
