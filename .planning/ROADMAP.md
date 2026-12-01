@@ -34,7 +34,7 @@
 From the 2026-12-01 code review ([audit §4](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01)):
 
 - ~~Inbound type detection, batch `continue`, `fileName` sanitising~~ (fixed 2026-12-01)
-- Retry cap / backoff for outbound files that permanently fail
-- Keep deletions queued while disconnected (clear `sock` on close)
-- Remove unused `Boom` import / `qrcode-terminal` / `printQRInTerminal`
+- ~~Retry cap / backoff for outbound files that permanently fail~~ (fixed 2026-12-01)
+- ~~Keep deletions queued while disconnected~~ (fixed 2026-12-01)
+- ~~Remove unused `Boom` import / `qrcode-terminal` / `printQRInTerminal`~~ (fixed 2026-12-01)
 - Re-run and extend the live E2E suite

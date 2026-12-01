@@ -38,8 +38,7 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 
 ### Known Issues
 
-- Permanently failing outbound uploads retry every 3 s with no cap
-- A message delete attempted while disconnected is dropped (the message stays in the group)
+(None open. See the v3.0 audit for the 2026-12-01 review and fixes.)
 
 ### Out of Scope
 
@@ -52,7 +51,9 @@ The project moved away from a complex bidirectional sync folder approach and rep
 
 Since v3.0 the watcher has been hardened. chokidar was replaced by `fs.readdir` polling (Windows EBUSY). Network drops now trigger an exponential-backoff reconnect. The live WhatsApp Web version is fetched at startup, because WhatsApp rejected Baileys rc14's built-in version with a 405 on 2026-11-30. `creds.json` is now written atomically, and the app refuses to start on damaged login data. A kill mid-save had once truncated it, which silently unpaired the device.
 
-Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inbound`). `npm run test:e2e` runs the live Playwright suite against the real groups.
+Uploads and message deletes wait while disconnected and resume on reconnect. Uploads that keep failing back off and are parked in `syncstaging/failed/` after 5 attempts.
+
+Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inbound`, `queues`). `npm run test:e2e` runs the live Playwright suite against the real groups.
 
 ## Constraints
 

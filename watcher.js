@@ -6,7 +6,6 @@ const {
     fetchLatestWaWebVersion,
     BufferJSON,
 } = require('@whiskeysockets/baileys');
-const { Boom } = require('@hapi/boom');
 const pino = require('pino');
 const fs = require('fs');
 const path = require('path');
@@ -31,6 +30,8 @@ const basePath = path.join(
 );
 const IN_DIR = path.join(basePath, 'in');
 const OUT_DIR = path.join(basePath, 'out');
+// Outbound files that keep failing to upload are parked here instead of retrying forever
+const FAILED_DIR = path.join(basePath, 'failed');
 
 if (!fs.existsSync(IN_DIR)) fs.mkdirSync(IN_DIR, { recursive: true });
 if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -45,6 +46,9 @@ if (!sendMeGroupId || !receiveMeGroupId) {
 
 // Global socket and reconnection references
 let sock;
+// `sock` outlives its connection (it is only replaced on reconnect), so track the
+// live state separately: true between connection 'open' and 'close'.
+let isConnected = false;
 let outboundPollingInterval = null;
 let reconnectTimeout = null;
 let reconnectAttempt = 0;
@@ -63,7 +67,14 @@ function shouldReconnectOnError(error) {
     return true;
 }
 
+// Errors Baileys throws when the socket closed under a send (Boom 428 / 408)
+function isConnectionError(err) {
+    const status = err?.output?.statusCode;
+    return status === DisconnectReason.connectionClosed || status === DisconnectReason.connectionLost;
+}
+
 function cleanupSocket() {
+    isConnected = false;
     if (reconnectTimeout) {
         clearTimeout(reconnectTimeout);
         reconnectTimeout = null;
@@ -329,7 +340,7 @@ function uniqueInboundPath(inDir, filename) {
 }
 
 function queueMessageDeletion(key) {
-    deletionQueue.push(key);
+    deletionQueue.push({ key, attempts: 0 });
     processDeletionQueue();
 }
 
@@ -389,26 +400,48 @@ async function processInboundMessages(messages, options = {}) {
     return saved;
 }
 
+const MAX_DELETE_ATTEMPTS = 3;
+const DELETE_SPACING_MS = 2000; // Rate limit buffer between deletes
+
+// Deletes are only attempted while connected. While disconnected the queue pauses
+// with every key kept, and it resumes when the connection opens again. A delete
+// that fails while connected is retried, up to MAX_DELETE_ATTEMPTS.
 async function processDeletionQueue() {
     if (isProcessingDeletions) return;
     isProcessingDeletions = true;
 
-    while (deletionQueue.length > 0) {
-        if (!sock) {
-            console.warn('⚠️ Client not connected, pausing deletion queue...');
-            break;
+    try {
+        while (deletionQueue.length > 0) {
+            if (!isConnected || !sock) {
+                console.warn(`⚠️ Client not connected, pausing deletion queue (${deletionQueue.length} pending)...`);
+                break; // resumed from setupPostConnectionLogic()
+            }
+            const entry = deletionQueue[0];
+            try {
+                await sock.sendMessage(entry.key.remoteJid, { delete: entry.key });
+                deletionQueue.shift();
+                console.log('🗑️ Deleted message via queue');
+            } catch (err) {
+                if (!isConnected || isConnectionError(err)) {
+                    // Dropped mid-send: keep it for the next connection, don't count it
+                    console.warn('⚠️ Connection lost while deleting; will retry after reconnect');
+                    break;
+                }
+                entry.attempts++;
+                if (entry.attempts >= MAX_DELETE_ATTEMPTS) {
+                    deletionQueue.shift();
+                    console.warn(`⚠️ Giving up deleting message after ${entry.attempts} attempts:`, err?.message || err);
+                } else {
+                    // Move to the back so one bad key doesn't block the rest
+                    deletionQueue.push(deletionQueue.shift());
+                    console.warn(`⚠️ Could not delete message (attempt ${entry.attempts}/${MAX_DELETE_ATTEMPTS}):`, err?.message || err);
+                }
+            }
+            await new Promise((r) => setTimeout(r, DELETE_SPACING_MS));
         }
-        const key = deletionQueue.shift();
-        try {
-            await sock.sendMessage(key.remoteJid, { delete: key });
-            console.log('🗑️ Deleted message via queue');
-        } catch (err) {
-            console.warn('⚠️ Could not delete message via queue:', err.message);
-        }
-        await new Promise((r) => setTimeout(r, 2000)); // Rate limit buffer
+    } finally {
+        isProcessingDeletions = false;
     }
-
-    isProcessingDeletions = false;
 }
 
 // --- CORE CONNECTION FUNCTION ---
@@ -445,7 +478,6 @@ async function startClient(deps = {}) {
         sock = createSocket({
             version,
             auth: state,
-            printQRInTerminal: true,
             logger: pino({ level: 'silent' }), // Hide noisy Baileys logs
             syncFullHistory: false, // Don't download all old chats to save RAM
         });
@@ -470,6 +502,7 @@ async function startClient(deps = {}) {
             }
 
             if (connection === 'close') {
+                isConnected = false;
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
                 const shouldReconnect = shouldReconnectOnError(lastDisconnect?.error);
                 console.log(
@@ -484,6 +517,7 @@ async function startClient(deps = {}) {
                     process.exit(1);
                 }
             } else if (connection === 'open') {
+                isConnected = true;
                 console.log('✅ Client is ready and connected!');
                 reconnectAttempt = 0; // Reset exponential backoff on successful connect
                 if (reconnectTimeout) {
@@ -550,6 +584,109 @@ function isFileLocked(filePath) {
     }
 }
 
+// --- OUTBOUND RETRY BACKOFF ---
+// A file that fails to upload while connected (e.g. too large for WhatsApp) is retried
+// with exponential backoff. After MAX_UPLOAD_ATTEMPTS it is moved to FAILED_DIR, so it
+// is not retried forever. Failures while disconnected are not counted.
+const MAX_UPLOAD_ATTEMPTS = 5;
+const UPLOAD_RETRY_BASE_MS = 10000;
+const UPLOAD_RETRY_MAX_MS = 10 * 60 * 1000;
+const outboundFailures = new Map(); // filename -> { attempts, nextAttemptAt }
+const uploadedPendingDelete = new Set(); // sent, but the local delete failed (file locked)
+
+function uploadRetryDelay(attempts) {
+    return Math.min(UPLOAD_RETRY_BASE_MS * Math.pow(2, Math.max(0, attempts - 1)), UPLOAD_RETRY_MAX_MS);
+}
+
+function parkFailedFile(filePath, filename, failedDir) {
+    fs.mkdirSync(failedDir, { recursive: true });
+    let target = path.join(failedDir, filename);
+    if (fs.existsSync(target)) target = path.join(failedDir, `${Date.now()}_${filename}`);
+    fs.renameSync(filePath, target);
+    return target;
+}
+
+function recordOutboundFailure(filePath, filename, err, options = {}) {
+    const now = options.now ?? Date.now();
+    const failedDir = options.failedDir || FAILED_DIR;
+    const entry = outboundFailures.get(filename) || { attempts: 0, nextAttemptAt: 0 };
+    entry.attempts++;
+
+    if (entry.attempts >= MAX_UPLOAD_ATTEMPTS) {
+        outboundFailures.delete(filename);
+        try {
+            const target = parkFailedFile(filePath, filename, failedDir);
+            console.error(`❌ Giving up on ${filename} after ${entry.attempts} failed uploads. Moved to ${target}`);
+        } catch (moveErr) {
+            console.error(`❌ Giving up on ${filename}, but could not move it out of OUT_DIR:`, moveErr?.message || moveErr);
+        }
+        return 'parked';
+    }
+
+    const delay = uploadRetryDelay(entry.attempts);
+    entry.nextAttemptAt = now + delay;
+    outboundFailures.set(filename, entry);
+    console.warn(
+        `⚠️ Upload of ${filename} failed (attempt ${entry.attempts}/${MAX_UPLOAD_ATTEMPTS}); retrying in ${delay / 1000}s:`,
+        err?.message || err
+    );
+    return 'retry';
+}
+
+// One OUT_DIR scan: deletes non-whitelisted files and queues uploadable ones.
+// Returns the file names newly queued.
+function scanOutboundDir(outDir = OUT_DIR, now = Date.now()) {
+    const files = fs.readdirSync(outDir);
+    const present = new Set(files);
+    const picked = [];
+
+    // Forget failure history for files that were removed or renamed
+    for (const name of outboundFailures.keys()) {
+        if (!present.has(name)) outboundFailures.delete(name);
+    }
+    for (const name of uploadedPendingDelete) {
+        if (!present.has(name)) uploadedPendingDelete.delete(name);
+    }
+
+    for (const file of files) {
+        const filePath = path.join(outDir, file);
+
+        // Already uploaded; only the local delete is outstanding
+        if (uploadedPendingDelete.has(file)) {
+            try {
+                fs.unlinkSync(filePath);
+                uploadedPendingDelete.delete(file);
+                console.log(`🗑️ Deleted from out folder: ${file}`);
+            } catch (e) { /* still locked; try next scan */ }
+            continue;
+        }
+
+        if (!isAllowedFile(file)) {
+            // Delete ignored garbage files that are polluting OUT_DIR (directories are left alone)
+            try {
+                if (fs.statSync(filePath).isFile()) fs.unlinkSync(filePath);
+            } catch (e) { /* ignore */ }
+            continue;
+        }
+
+        // Check if the file is already in the queue to avoid duplicates
+        if (outboundQueue.some((item) => item.filename === file)) continue;
+
+        // Waiting out a retry backoff after a failed upload
+        const failure = outboundFailures.get(file);
+        if (failure && failure.nextAttemptAt > now) continue;
+
+        // Check if the OS still has the file locked (e.g., still copying, or antivirus scan)
+        if (isFileLocked(filePath)) continue;
+
+        console.log(`🔍 Picked up new file for upload: ${file}`);
+        outboundQueue.push({ filePath, filename: file });
+        picked.push(file);
+    }
+
+    return picked;
+}
+
 function startOutboundPolling() {
     if (outboundPollingInterval) clearInterval(outboundPollingInterval);
 
@@ -557,32 +694,8 @@ function startOutboundPolling() {
 
     outboundPollingInterval = setInterval(() => {
         try {
-            const files = fs.readdirSync(OUT_DIR);
-            
-            for (const file of files) {
-                if (!isAllowedFile(file)) {
-                    // Delete ignored garbage files that are polluting OUT_DIR
-                    try { fs.unlinkSync(path.join(OUT_DIR, file)); } catch(e) {}
-                    continue;
-                }
-                
-                const filePath = path.join(OUT_DIR, file);
-                
-                // Check if the file is already in the queue to avoid duplicates
-                const isAlreadyQueued = outboundQueue.some(item => item.filename === file);
-                if (isAlreadyQueued) continue;
-
-                // Check if the OS still has the file locked (e.g., still copying, or antivirus scan)
-                if (isFileLocked(filePath)) {
-                    continue; // Skip it for now, we'll try again in the next tick
-                }
-                
-                console.log(`🔍 Picked up new file for upload: ${file}`);
-                outboundQueue.push({ filePath, filename: file });
-            }
-            
+            scanOutboundDir();
             if (outboundQueue.length > 0) processOutboundQueue();
-            
         } catch (error) {
             console.error('⚠️ Error polling OUT_DIR:', error.message);
         }
@@ -595,15 +708,18 @@ function setupPostConnectionLogic() {
     console.log(`📂 Saving to IN_DIR: ${IN_DIR}`);
 
     startOutboundPolling();
+    // Resume deletes that were queued while disconnected
+    if (deletionQueue.length > 0) processDeletionQueue();
 }
 
 // --- OUTBOUND SYNC HANDLER (OUT_DIR -> "receive me") ---
-async function processOutboundFile(filePath, filename) {
+// Returns 'uploaded' | 'disconnected' | 'retry' | 'parked'.
+async function processOutboundFile(filePath, filename, options = {}) {
+    if (!isConnected || !sock) {
+        console.warn(`⚠️ Cannot upload ${filename}: WhatsApp client is disconnected. Will retry later.`);
+        return 'disconnected';
+    }
     try {
-        if (!sock) {
-            console.warn(`⚠️ Cannot upload ${filename}: WhatsApp client is disconnected. Will retry later.`);
-            return;
-        }
         console.log(`📤 Uploading file: ${filename}`);
         const buffer = fs.readFileSync(filePath);
         
@@ -621,14 +737,26 @@ async function processOutboundFile(filePath, filename) {
         }
 
         // Upload to receive me group
-        await sock.sendMessage(receiveMeGroupId, messagePayload);
+        await sock.sendMessage(options.groupId || receiveMeGroupId, messagePayload);
         console.log(`✅ Uploaded to WhatsApp: ${filename}`);
+        outboundFailures.delete(filename);
 
-        // Delete from out folder
-        fs.unlinkSync(filePath);
-        console.log(`🗑️ Deleted from out folder: ${filename}`);
+        // Delete from out folder. If Windows still holds the file, remember that it was
+        // already sent so the next scan only retries the delete, not the upload.
+        try {
+            fs.unlinkSync(filePath);
+            console.log(`🗑️ Deleted from out folder: ${filename}`);
+        } catch (unlinkErr) {
+            uploadedPendingDelete.add(filename);
+            console.warn(`⚠️ Uploaded ${filename} but could not delete it yet (${unlinkErr.code || unlinkErr.message}); will retry the delete`);
+        }
+        return 'uploaded';
     } catch (err) {
-        console.error(`❌ Failed to upload ${filePath}:`, err);
+        if (!isConnected || isConnectionError(err)) {
+            console.warn(`⚠️ Connection lost while uploading ${filename}; will retry after reconnect`);
+            return 'disconnected';
+        }
+        return recordOutboundFailure(filePath, filename, err, options);
     }
 }
 
@@ -660,6 +788,29 @@ module.exports = {
     sanitizeFilename,
     buildInboundFilename,
     processInboundMessages,
+    isConnectionError,
+    queueMessageDeletion,
+    processDeletionQueue,
+    getPendingDeletions: () => deletionQueue.map((entry) => ({ ...entry })),
+    processOutboundFile,
+    scanOutboundDir,
+    uploadRetryDelay,
+    MAX_DELETE_ATTEMPTS,
+    MAX_UPLOAD_ATTEMPTS,
+    // Test hooks: inject a fake socket / connection state and reset queue state
+    __setConnectionForTests: (fakeSock, connected) => {
+        sock = fakeSock;
+        isConnected = !!connected;
+    },
+    __clearOutboundQueueForTests: () => {
+        outboundQueue.length = 0;
+    },
+    __resetQueuesForTests: () => {
+        deletionQueue.length = 0;
+        outboundQueue.length = 0;
+        outboundFailures.clear();
+        uploadedPendingDelete.clear();
+    },
     getReconnectAttempt: () => reconnectAttempt,
     resetReconnectState: () => {
         if (reconnectTimeout) clearTimeout(reconnectTimeout);

@@ -51,7 +51,8 @@ Last activity: 2026-12-01: v3.0 status review, code review, docs reconciled
 | 2026-09-06 | Network-drop reconnect with exponential backoff (quick 260906-df6) | 52b89f8 |
 | 2026-12-01 | Fetch live WA Web version at init (405 outage fix) | 1d4619c |
 | 2026-12-01 | Crash-safe `creds.json` persistence + damaged-login detection; repo cleanup | 31a21b7 |
-| 2026-12-01 | Inbound fixes: voice note/MP3/.mov detection, batch `continue`, filename sanitising, type check before download | (this commit) |
+| 2026-12-01 | Inbound fixes: voice note/MP3/.mov detection, batch `continue`, filename sanitising, type check before download | 526b8d4 |
+| 2026-12-01 | Connection-aware delete/upload queues, upload retry backoff + `failed/` folder, leftover cleanup | (this commit) |
 
 ### Quick Tasks Completed
 
@@ -68,11 +69,7 @@ Last activity: 2026-12-01: v3.0 status review, code review, docs reconciled
 
 ## Open Issues (from 2026-12-01 code review)
 
-See the "Code Review" section of the [v3.0 audit](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01). Items 1-4 are fixed (2026-12-01, `tests/inbound.test.js`). Remaining low-priority items:
-
-- Delete attempted while disconnected is dropped (`sock` never cleared on close)
-- Permanently failing outbound files retry every 3 s forever
-- Cleanup: unused `Boom` import, unused `qrcode-terminal`, deprecated `printQRInTerminal`, stale `upstream` remote
+None. All review items in the [v3.0 audit](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01) were fixed on 2026-12-01 (`tests/inbound.test.js`, `tests/queues.test.js`). Item 7 (whitelist deletes unsupported files) is by design and documented in the README.
 
 ## Operator Next Steps
 

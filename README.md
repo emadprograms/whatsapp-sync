@@ -35,6 +35,8 @@ On first run a `qr.png` is written to the project folder. Scan it from WhatsApp 
 - **One file:** `watcher.js` holds all of the app's logic.
 - **Inbound:** a `messages.upsert` listener checks each item's type first, then downloads supported media with `downloadMediaMessage`. Messages are then deleted through a queue with 2 s spacing.
 - **Outbound:** `OUT_DIR` is polled every 3 s, skipping files still locked by Windows. Uploads go out one at a time with a 2 s gap.
+- **Failed uploads:** a file that fails to upload is retried with backoff (10 s, 20 s, 40 s, 80 s). After 5 failures it is moved to `~/Documents/syncstaging/failed` so it doesn't retry forever. Failures while disconnected don't count.
+- **While disconnected:** uploads and message deletes wait and resume automatically on reconnect. A delete that keeps failing while connected is dropped after 3 tries.
 - **Reconnecting:** dropped connections reconnect with exponential backoff (2 s, doubling, max 30 s). The current WhatsApp Web version is fetched at startup.
 - **Login safety:** `creds.json` is written atomically (temp file + rename). Ctrl+C waits for pending writes before exiting.
 
@@ -47,7 +49,7 @@ On first run a `qr.png` is written to the project folder. Scan it from WhatsApp 
 ## Tests
 
 ```sh
-npm test          # offline unit tests (mocha): reconnect, auth-state, inbound
+npm test          # offline unit tests (mocha): reconnect, auth-state, inbound, queues
 npm run test:e2e  # live end-to-end tests (Playwright)
 ```
 
