@@ -5,7 +5,7 @@
   "main": "watcher.js",
   "scripts": {
     "start": "node watcher.js",
-    "test": "mocha tests/reconnect.test.js tests/auth-state.test.js",
+    "test": "mocha tests/reconnect.test.js tests/auth-state.test.js tests/inbound.test.js",
     "test:e2e": "playwright test tests/true-watcher.spec.js"
   },
   "dependencies": {

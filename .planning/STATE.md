@@ -51,6 +51,7 @@ Last activity: 2026-12-01: v3.0 status review, code review, docs reconciled
 | 2026-09-06 | Network-drop reconnect with exponential backoff (quick 260906-df6) | 52b89f8 |
 | 2026-12-01 | Fetch live WA Web version at init (405 outage fix) | 1d4619c |
 | 2026-12-01 | Crash-safe `creds.json` persistence + damaged-login detection; repo cleanup | 31a21b7 |
+| 2026-12-01 | Inbound fixes: voice note/MP3/.mov detection, batch `continue`, filename sanitising, type check before download | (this commit) |
 
 ### Quick Tasks Completed
 
@@ -67,13 +68,13 @@ Last activity: 2026-12-01: v3.0 status review, code review, docs reconciled
 
 ## Open Issues (from 2026-12-01 code review)
 
-See the "Code Review" section of the [v3.0 audit](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01). Highest priority:
+See the "Code Review" section of the [v3.0 audit](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01). Items 1-4 are fixed (2026-12-01, `tests/inbound.test.js`). Remaining low-priority items:
 
-1. Inbound type filter rejects *and deletes* voice notes, MP3s and iPhone `.mov` videos (mime maps them to `oga` / `mpga` / `qt`).
-2. An unsupported inbound file ends the whole `messages.upsert` batch (`return` instead of `continue`).
-3. Inbound `fileName` from WhatsApp is used unsanitised in the save path (path traversal).
+- Delete attempted while disconnected is dropped (`sock` never cleared on close)
+- Permanently failing outbound files retry every 3 s forever
+- Cleanup: unused `Boom` import, unused `qrcode-terminal`, deprecated `printQRInTerminal`, stale `upstream` remote
 
 ## Operator Next Steps
 
-- Fix the open issues above (good candidate for `/gsd-quick` or a v4.0 phase)
+- Re-run the live E2E suite (`npm run test:e2e`) with the watcher stopped
 - Start the next milestone with /gsd-new-milestone

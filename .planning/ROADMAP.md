@@ -33,8 +33,8 @@
 
 From the 2026-12-01 code review ([audit §4](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01)):
 
-- Inbound type detection: accept voice notes, MP3 and `.mov` (currently rejected *and deleted*)
-- `continue` instead of `return` for unsupported inbound media
-- Sanitise the inbound `fileName` (path traversal)
+- ~~Inbound type detection, batch `continue`, `fileName` sanitising~~ (fixed 2026-12-01)
 - Retry cap / backoff for outbound files that permanently fail
+- Keep deletions queued while disconnected (clear `sock` on close)
+- Remove unused `Boom` import / `qrcode-terminal` / `printQRInTerminal`
 - Re-run and extend the live E2E suite

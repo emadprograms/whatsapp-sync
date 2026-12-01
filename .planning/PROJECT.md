@@ -38,9 +38,8 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 
 ### Known Issues
 
-- Inbound filter rejects and deletes voice notes, MP3s and `.mov` videos (mimetype → extension mismatch)
-- An unsupported inbound item aborts the rest of its `messages.upsert` batch
-- Inbound `fileName` is not sanitised before it is written to `IN_DIR`
+- Permanently failing outbound uploads retry every 3 s with no cap
+- A message delete attempted while disconnected is dropped (the message stays in the group)
 
 ### Out of Scope
 
@@ -53,7 +52,7 @@ The project moved away from a complex bidirectional sync folder approach and rep
 
 Since v3.0 the watcher has been hardened. chokidar was replaced by `fs.readdir` polling (Windows EBUSY). Network drops now trigger an exponential-backoff reconnect. The live WhatsApp Web version is fetched at startup, because WhatsApp rejected Baileys rc14's built-in version with a 405 on 2026-11-30. `creds.json` is now written atomically, and the app refuses to start on damaged login data. A kill mid-save had once truncated it, which silently unpaired the device.
 
-Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`). `npm run test:e2e` runs the live Playwright suite against the real groups.
+Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inbound`). `npm run test:e2e` runs the live Playwright suite against the real groups.
 
 ## Constraints
 
@@ -67,7 +66,7 @@ Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`). `np
 | Distinct in/out WhatsApp groups | Simplifies routing and prevents looping. | ✓ Good |
 | Migrate to Baileys | whatsapp-web.js was unstable and no longer maintained. Baileys provides a lighter WebSocket implementation. | ✓ Good |
 | Poll OUT_DIR instead of chokidar | chokidar crashed with EBUSY on Windows even in polling mode | ✓ Good |
-| Strict file-type whitelist | Keep junk out of both groups and folders | ⚠️ Revisit: the inbound check uses mime-derived extensions and wrongly rejects some audio/video |
+| Strict file-type whitelist | Keep junk out of both groups and folders | ✓ Good (inbound mimetype aliasing fixed 2026-12-01) |
 | Fetch live WA Web version at startup | Baileys' built-in version goes stale and WhatsApp rejects it (405) | ✓ Good |
 | Atomic creds writes + refuse damaged login | `creds.json` cannot be regenerated; Baileys silently replaces a corrupt one | ✓ Good |
 

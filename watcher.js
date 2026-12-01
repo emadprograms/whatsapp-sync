@@ -265,13 +265,128 @@ const ALLOWED_EXTENSIONS = new Set([
     // Video
     '.mp4', '.avi', '.mov', '.mkv', '.webm',
     // Audio
-    '.mp3', '.wav', '.ogg', '.m4a'
+    '.mp3', '.wav', '.ogg', '.m4a', '.aac'
 ]);
 
 function isAllowedFile(filename) {
     if (!filename || filename.startsWith('.')) return false;
     const ext = path.extname(filename).toLowerCase();
     return ALLOWED_EXTENSIONS.has(ext);
+}
+
+// mime.getExtension() returns IANA-preferred extensions that differ from the common
+// ones in the whitelist: WhatsApp voice notes (audio/ogg; codecs=opus) -> "oga",
+// MP3 (audio/mpeg) -> "mpga", iPhone video (video/quicktime) -> "qt", audio/aac -> null.
+const MIME_EXTENSION_ALIASES = { oga: 'ogg', opus: 'ogg', mpga: 'mp3', qt: 'mov', jpe: 'jpg' };
+const MIMETYPE_EXTENSIONS = { 'audio/aac': 'aac', 'audio/x-aac': 'aac' };
+
+// Whitelisted extension (without dot) for a WhatsApp mimetype, or null.
+function extensionForMimetype(mimetype) {
+    const baseType = String(mimetype || '').split(';')[0].trim().toLowerCase();
+    if (!baseType) return null;
+    let ext = MIMETYPE_EXTENSIONS[baseType] || mime.getExtension(baseType);
+    if (!ext) return null;
+    ext = MIME_EXTENSION_ALIASES[ext] || ext;
+    return ALLOWED_EXTENSIONS.has(`.${ext}`) ? ext : null;
+}
+
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+
+// Reduce a sender-supplied file name to a safe single path component (no directories,
+// no characters Windows rejects). Returns '' if nothing usable is left.
+function sanitizeFilename(name) {
+    let safe = String(name || '').split(/[\\/]/).pop();
+    safe = safe.replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/[. ]+$/, '').replace(/^[. ]+/, '').trim();
+    if (!safe) return '';
+    if (WINDOWS_RESERVED_NAMES.test(safe)) safe = `_${safe}`;
+    return safe.slice(0, 200);
+}
+
+// Safe IN_DIR file name for an inbound media message, or null if its type is not
+// whitelisted. The result always ends in a whitelisted extension.
+function buildInboundFilename(content, messageId) {
+    const sanitized = sanitizeFilename(content?.fileName);
+    if (sanitized && isAllowedFile(sanitized)) return sanitized;
+
+    const ext = extensionForMimetype(content?.mimetype);
+    if (!ext) return null;
+    if (sanitized) return `${sanitized}.${ext}`;
+    const uniqueId = messageId ? String(messageId).slice(-5) : Date.now();
+    return `download_${uniqueId}.${ext}`;
+}
+
+// Path inside inDir that does not overwrite an existing file.
+function uniqueInboundPath(inDir, filename) {
+    let filePath = path.join(inDir, filename);
+    if (fs.existsSync(filePath)) {
+        filePath = path.join(inDir, `${Date.now()}_${filename}`);
+    }
+    const root = path.resolve(inDir) + path.sep;
+    if (!path.resolve(filePath).startsWith(root)) {
+        throw new Error(`Refusing to write outside IN_DIR: ${filePath}`);
+    }
+    return filePath;
+}
+
+function queueMessageDeletion(key) {
+    deletionQueue.push(key);
+    processDeletionQueue();
+}
+
+// --- INBOUND SYNC ("send me" -> IN_DIR) ---
+async function processInboundMessages(messages, options = {}) {
+    const groupId = options.groupId || sendMeGroupId;
+    const inDir = options.inDir || IN_DIR;
+    const download = options.download || ((msg) => downloadMediaMessage(
+        msg,
+        'buffer',
+        {},
+        {
+            logger: pino({ level: 'silent' }),
+            reuploadRequest: sock?.updateMediaMessage,
+        }
+    ));
+    const deleteMessage = options.deleteMessage || queueMessageDeletion;
+    const saved = [];
+
+    for (const msg of messages || []) {
+        if (!msg?.message) continue;
+
+        const chatId = msg.key?.remoteJid;
+        console.log(`[DEBUG] Message chatId: ${chatId} | FromMe: ${msg.key?.fromMe}`);
+
+        // Only listen to "send me" group
+        if (chatId !== groupId) continue;
+
+        const mediaData = getMessageMedia(msg);
+        if (!mediaData) continue;
+
+        // Decide on the type before downloading anything
+        const filename = buildInboundFilename(mediaData.content, msg.key.id);
+        if (!filename) {
+            console.log(`⚠️ Ignoring unsupported inbound file type: ${mediaData.content?.mimetype || 'unknown'}`);
+            // Delete the unsupported message so it doesn't pile up
+            deleteMessage(msg.key);
+            continue; // keep processing the rest of the batch
+        }
+
+        console.log('📩 Detected media in "send me" group. Downloading...');
+        try {
+            const buffer = await download(msg);
+            if (!buffer) continue;
+
+            const filePath = uniqueInboundPath(inDir, filename);
+            fs.writeFileSync(filePath, buffer);
+            console.log(`✅ Saved file to IN_DIR: ${filePath}`);
+            saved.push(filePath);
+
+            deleteMessage(msg.key);
+        } catch (err) {
+            console.error('❌ Failed to process incoming media:', err);
+        }
+    }
+
+    return saved;
 }
 
 async function processDeletionQueue() {
@@ -382,64 +497,7 @@ async function startClient(deps = {}) {
         // --- INBOUND SYNC LISTENER ("send me" -> IN_DIR) ---
         sock.ev.on('messages.upsert', async ({ messages, type }) => {
             console.log(`[DEBUG] Received messages.upsert of type: ${type}`);
-            
-            for (const msg of messages) {
-                if (!msg.message) continue;
-                
-                const chatId = msg.key.remoteJid;
-                console.log(`[DEBUG] Message chatId: ${chatId} | FromMe: ${msg.key.fromMe}`);
-                
-                // Only listen to "send me" group
-                if (chatId === sendMeGroupId) {
-                    const mediaData = getMessageMedia(msg);
-                    
-                    if (mediaData) {
-                        console.log('📩 Detected media in "send me" group. Downloading...');
-                        try {
-                            // Download the decrypted binary stream
-                            const buffer = await downloadMediaMessage(
-                                msg,
-                                'buffer',
-                                {},
-                                { 
-                                    logger: pino({ level: 'silent' }),
-                                    reuploadRequest: sock.updateMediaMessage
-                                }
-                            );
-
-                            // Generate a unique filename based on the message ID or timestamp
-                            const ext = mime.getExtension(mediaData.content.mimetype || '') || 'bin';
-                            
-                            if (!isAllowedFile('dummy.' + ext)) {
-                                console.log(`⚠️ Ignoring unsupported inbound file type: .${ext}`);
-                                // Delete the unsupported message so it doesn't pile up
-                                deletionQueue.push(msg.key);
-                                processDeletionQueue();
-                                return;
-                            }
-
-                            if (buffer) {
-                                const uniqueId = msg.key.id ? msg.key.id.slice(-5) : Date.now();
-                                let baseFilename = mediaData.content.fileName || `download_${uniqueId}.${ext}`;
-
-                                let filePath = path.join(IN_DIR, baseFilename);
-                                if (fs.existsSync(filePath)) {
-                                    filePath = path.join(IN_DIR, `${Date.now()}_${baseFilename}`);
-                                }
-
-                                fs.writeFileSync(filePath, buffer);
-                                console.log(`✅ Saved file to IN_DIR: ${filePath}`);
-
-                                // Queue message for deletion
-                                deletionQueue.push(msg.key);
-                                processDeletionQueue();
-                            }
-                        } catch (err) {
-                            console.error('❌ Failed to process incoming media:', err);
-                        }
-                    }
-                }
-            }
+            await processInboundMessages(messages);
         });
 
         return sock;
@@ -596,6 +654,12 @@ module.exports = {
     loadAuthStateSafely,
     createAtomicCredsSaver,
     waitForPendingAuthWrites,
+    getMessageMedia,
+    isAllowedFile,
+    extensionForMimetype,
+    sanitizeFilename,
+    buildInboundFilename,
+    processInboundMessages,
     getReconnectAttempt: () => reconnectAttempt,
     resetReconnectState: () => {
         if (reconnectTimeout) clearTimeout(reconnectTimeout);

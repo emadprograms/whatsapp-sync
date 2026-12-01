@@ -12,11 +12,11 @@ Only whitelisted file types are synced:
 | Images | jpg, jpeg, png, gif, webp, bmp |
 | Documents | pdf, doc, docx, xls, xlsx, ppt, pptx, txt, csv, rtf |
 | Video | mp4, avi, mov, mkv, webm |
-| Audio | mp3, wav, ogg, m4a |
+| Audio | mp3, wav, ogg, m4a, aac (including WhatsApp voice notes, saved as `.ogg`) |
 
 > **Warning:** anything else is deleted, not skipped. An unsupported file dropped into `out` is removed from disk, including half-finished browser downloads (`.crdownload`, `.part`). An unsupported message in the "send me" group is deleted from the group. Don't use `out` as a download folder.
->
-> **Known issue:** voice notes, MP3s and iPhone `.mov` videos sent *to the "send me" group* are currently misdetected as unsupported and deleted. Send them as documents instead until this is fixed.
+
+Inbound file names come from the sender. They are reduced to a plain file name (no folders, no characters Windows rejects), always end in a whitelisted extension, and never overwrite an existing file in `in`.
 
 ## Setup
 
@@ -33,7 +33,7 @@ On first run a `qr.png` is written to the project folder. Scan it from WhatsApp 
 ## How it works
 
 - **One file:** `watcher.js` holds all of the app's logic.
-- **Inbound:** a `messages.upsert` listener downloads media with `downloadMediaMessage`. Messages are then deleted through a queue with 2 s spacing.
+- **Inbound:** a `messages.upsert` listener checks each item's type first, then downloads supported media with `downloadMediaMessage`. Messages are then deleted through a queue with 2 s spacing.
 - **Outbound:** `OUT_DIR` is polled every 3 s, skipping files still locked by Windows. Uploads go out one at a time with a 2 s gap.
 - **Reconnecting:** dropped connections reconnect with exponential backoff (2 s, doubling, max 30 s). The current WhatsApp Web version is fetched at startup.
 - **Login safety:** `creds.json` is written atomically (temp file + rename). Ctrl+C waits for pending writes before exiting.
@@ -47,7 +47,7 @@ On first run a `qr.png` is written to the project folder. Scan it from WhatsApp 
 ## Tests
 
 ```sh
-npm test          # offline unit tests (mocha)
+npm test          # offline unit tests (mocha): reconnect, auth-state, inbound
 npm run test:e2e  # live end-to-end tests (Playwright)
 ```
 
