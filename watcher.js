@@ -3,6 +3,7 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     downloadMediaMessage,
+    fetchLatestWaWebVersion,
 } = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const pino = require('pino');
@@ -191,21 +192,37 @@ async function processDeletionQueue() {
 }
 
 // --- CORE CONNECTION FUNCTION ---
-async function startClient() {
+async function startClient(deps = {}) {
     if (isConnecting) {
         console.log('⏳ Already attempting to connect, skipping redundant call...');
         return sock;
     }
     isConnecting = true;
 
+    const createSocket = deps.createSocket || makeWASocket;
+    const loadAuthState = deps.loadAuthState || useMultiFileAuthState;
+    const fetchVersion = deps.fetchVersion || fetchLatestWaWebVersion;
+
     try {
         cleanupSocket();
         console.log('⏳ Initializing WhatsApp client (Baileys)...');
         
         // Auth state mapping
-        const { state, saveCreds } = await useMultiFileAuthState('.baileys_auth');
+        const { state, saveCreds } = await loadAuthState('.baileys_auth');
+        const { version, isLatest, error: versionError } = await fetchVersion({
+            signal: AbortSignal.timeout(10000),
+        });
+        if (!isLatest) {
+            console.warn(
+                `⚠️ Could not fetch latest WA Web version, using fallback ${Array.isArray(version) ? version.join('.') : version}:`,
+                versionError?.message || versionError || 'unknown error'
+            );
+        } else {
+            console.log(`ℹ️ Using WA Web version: ${version.join('.')}`);
+        }
 
-        sock = makeWASocket({
+        sock = createSocket({
+            version,
             auth: state,
             printQRInTerminal: true,
             logger: pino({ level: 'silent' }), // Hide noisy Baileys logs
@@ -232,8 +249,12 @@ async function startClient() {
             }
 
             if (connection === 'close') {
+                const statusCode = lastDisconnect?.error?.output?.statusCode;
                 const shouldReconnect = shouldReconnectOnError(lastDisconnect?.error);
-                console.log(`❌ Connection closed. Reconnecting: ${shouldReconnect}`, lastDisconnect?.error?.message || lastDisconnect?.error);
+                console.log(
+                    `❌ Connection closed${statusCode ? ` (status: ${statusCode})` : ''}. Reconnecting: ${shouldReconnect}`,
+                    lastDisconnect?.error?.message || lastDisconnect?.error
+                );
                 if (shouldReconnect) {
                     scheduleReconnect(lastDisconnect?.error?.message || 'connection closed');
                 } else {

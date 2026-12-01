@@ -1,10 +1,12 @@
 'use strict';
 
+const EventEmitter = require('events');
 const { expect } = require('chai');
 const sinon = require('sinon');
 const { DisconnectReason } = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const {
+    startClient,
     calculateReconnectDelay,
     shouldReconnectOnError,
     cleanupSocket,
@@ -22,6 +24,7 @@ describe('Network Drop Reconnection Resilience', function () {
     });
 
     afterEach(function () {
+        cleanupSocket();
         clock.restore();
         sinon.restore();
         resetReconnectState();
@@ -101,6 +104,69 @@ describe('Network Drop Reconnection Resilience', function () {
 
         it('should execute cleanupSocket without throwing', function () {
             expect(() => cleanupSocket()).to.not.throw();
+        });
+    });
+
+    describe('startClient() WA Web version resolution', function () {
+        it('should fetch latest WA Web version and pass it to createSocket', async function () {
+            const fakeSock = {
+                ev: new EventEmitter(),
+                ws: { close: sinon.stub() }
+            };
+            fakeSock.ev.flush = sinon.stub();
+            const fetchVersion = sinon.stub().resolves({
+                version: [2, 3000, 1056653580],
+                isLatest: true
+            });
+            const loadAuthState = sinon.stub().resolves({
+                state: { creds: {}, keys: {} },
+                saveCreds: sinon.stub()
+            });
+            const createSocket = sinon.stub().returns(fakeSock);
+
+            const sock = await startClient({ fetchVersion, loadAuthState, createSocket });
+
+            expect(sock).to.equal(fakeSock);
+            expect(fetchVersion.calledOnce).to.be.true;
+            expect(createSocket.calledOnce).to.be.true;
+            expect(createSocket.firstCall.args[0].version).to.deep.equal([2, 3000, 1056653580]);
+        });
+
+        it('should still pass fallback version when fetchVersion returns isLatest false', async function () {
+            const fakeSock = {
+                ev: new EventEmitter(),
+                ws: { close: sinon.stub() }
+            };
+            const fetchVersion = sinon.stub().resolves({
+                version: [2, 3000, 1043857760],
+                isLatest: false,
+                error: new Error('network error')
+            });
+            const loadAuthState = sinon.stub().resolves({
+                state: { creds: {}, keys: {} },
+                saveCreds: sinon.stub()
+            });
+            const createSocket = sinon.stub().returns(fakeSock);
+
+            await startClient({ fetchVersion, loadAuthState, createSocket });
+
+            expect(createSocket.calledOnce).to.be.true;
+            expect(createSocket.firstCall.args[0].version).to.deep.equal([2, 3000, 1043857760]);
+        });
+
+        it('should schedule reconnect when initialization fails', async function () {
+            const fetchVersion = sinon.stub().rejects(new Error('version fetch exploded'));
+            const loadAuthState = sinon.stub().resolves({
+                state: { creds: {}, keys: {} },
+                saveCreds: sinon.stub()
+            });
+            const createSocket = sinon.stub();
+
+            const sock = await startClient({ fetchVersion, loadAuthState, createSocket });
+
+            expect(sock).to.be.null;
+            expect(createSocket.called).to.be.false;
+            expect(getReconnectAttempt()).to.equal(1);
         });
     });
 });
