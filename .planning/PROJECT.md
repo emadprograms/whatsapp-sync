@@ -1,7 +1,8 @@
 # whatsapp-sync (Simplified watcher.js)
 
-## Current Milestone: v4.0 Next Version
-(Preparing for next iteration)
+## Current Milestone: none (between milestones)
+
+v3.0 Baileys Migration shipped 2026-08-17 ([audit](./milestones/v3.0-MILESTONE-AUDIT.md)). v4.0 is not yet scoped; candidate work is listed in [ROADMAP.md](./ROADMAP.md#candidate-work-for-v40).
 
 ## What This Is
 
@@ -35,6 +36,12 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 
 (None yet — planning next milestone)
 
+### Known Issues
+
+- Inbound filter rejects and deletes voice notes, MP3s and `.mov` videos (mimetype → extension mismatch)
+- An unsupported inbound item aborts the rest of its `messages.upsert` batch
+- Inbound `fileName` is not sanitised before it is written to `IN_DIR`
+
 ### Out of Scope
 
 - Bidirectional file synchronization — Complexity not needed, replaced with distinct in/out flows.
@@ -43,6 +50,10 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 ## Context
 
 The project moved away from a complex bidirectional sync folder approach and replaced whatsapp-web.js with Baileys in v3.0 to provide a much more stable core. Features like rate-limiting, E2E tests, and graceful shutdown are now present.
+
+Since v3.0 the watcher has been hardened. chokidar was replaced by `fs.readdir` polling (Windows EBUSY). Network drops now trigger an exponential-backoff reconnect. The live WhatsApp Web version is fetched at startup, because WhatsApp rejected Baileys rc14's built-in version with a 405 on 2026-11-30. `creds.json` is now written atomically, and the app refuses to start on damaged login data. A kill mid-save had once truncated it, which silently unpaired the device.
+
+Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`). `npm run test:e2e` runs the live Playwright suite against the real groups.
 
 ## Constraints
 
@@ -55,10 +66,14 @@ The project moved away from a complex bidirectional sync folder approach and rep
 | Unidirectional pipelines | Avoids race conditions and complex state management inherent in bidirectional sync. | ✓ Good |
 | Distinct in/out WhatsApp groups | Simplifies routing and prevents looping. | ✓ Good |
 | Migrate to Baileys | whatsapp-web.js was unstable and no longer maintained. Baileys provides a lighter WebSocket implementation. | ✓ Good |
+| Poll OUT_DIR instead of chokidar | chokidar crashed with EBUSY on Windows even in polling mode | ✓ Good |
+| Strict file-type whitelist | Keep junk out of both groups and folders | ⚠️ Revisit: the inbound check uses mime-derived extensions and wrongly rejects some audio/video |
+| Fetch live WA Web version at startup | Baileys' built-in version goes stale and WhatsApp rejects it (405) | ✓ Good |
+| Atomic creds writes + refuse damaged login | `creds.json` cannot be regenerated; Baileys silently replaces a corrupt one | ✓ Good |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries.
 
 ---
-*Last updated: 2026-08-17 after v3.0 milestone completion*
+*Last updated: 2026-12-01 after v3.0 status review and code review*

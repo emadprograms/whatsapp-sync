@@ -2,7 +2,9 @@
 
 ## Milestones
 
-- ✅ **v3.0 Baileys Migration** — Phases 1-5 (shipped 2026-08-17)
+- ✅ **v2.0 Standalone Package Migration** (shipped 2026-08-17)
+- ✅ **v3.0 Baileys Migration** — Phases 1-5 (shipped 2026-08-17, [audit](./milestones/v3.0-MILESTONE-AUDIT.md))
+- ⏳ **v4.0** — not yet scoped (run /gsd-new-milestone)
 
 ## Phases
 
@@ -26,3 +28,13 @@
 | 3. Implement Baileys inbound sync (send me -> IN_DIR) | v3.0 | 1/1 | Complete | 2026-08-17 |
 | 4. Implement Baileys outbound sync (OUT_DIR -> receive me) | v3.0 | 0/0 | Complete | 2026-08-17 |
 | 5. Update E2E Playwright tests for Baileys | v3.0 | 0/0 | Complete | 2026-08-17 |
+
+## Candidate Work for v4.0
+
+From the 2026-12-01 code review ([audit §4](./milestones/v3.0-MILESTONE-AUDIT.md#4-code-review-2026-12-01)):
+
+- Inbound type detection: accept voice notes, MP3 and `.mov` (currently rejected *and deleted*)
+- `continue` instead of `return` for unsupported inbound media
+- Sanitise the inbound `fileName` (path traversal)
+- Retry cap / backoff for outbound files that permanently fail
+- Re-run and extend the live E2E suite

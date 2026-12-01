@@ -1,7 +1,7 @@
 {
   "name": "whatsapp-sync",
   "version": "1.0.0",
-  "description": "A tool to synchronize media between a WhatsApp group and a local filesystem",
+  "description": "Syncs media between two WhatsApp groups and local in/out folders using Baileys",
   "main": "watcher.js",
   "scripts": {
     "start": "node watcher.js",
