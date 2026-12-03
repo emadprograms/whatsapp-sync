@@ -33,7 +33,7 @@ Typed text messages in the "send me" group become Calibri `.docx` files in `IN_D
 - [File name] Q: 'How are slashes in the text handled in names?' → Selected: 'Replaced by spaces before sanitising, so text such as and/or or a link is not truncated' — naming helper only
 - [Writing] Q: 'How to avoid partial or overwritten files?' → Selected: 'Write a temporary file, then publish under a name that is created exclusively; add a prefix on collision' — internal to the save helper
 - [Input] Q: 'What about whitespace-only text or characters illegal in XML?' → Selected: 'Ignore whitespace-only text; strip only XML-illegal control characters' — one filter function
-- [Runtime] Q: 'docx 9.16.2 pulls in nanoid 6, which needs Node 22 or newer; the README says 18 although Baileys already needs 20' → Selected: 'State Node 22 or higher in README and package.json engines' — documentation and metadata only
+- [Runtime] Q: 'Does docx 9.16.2 raise the minimum Node version?' → Selected: 'No. Its nanoid dependency declares Node 22, but the CommonJS build used here is self-contained; document Node 20, which Baileys already requires' — documentation only (corrects an earlier assumption of Node 22)
 
 ### Claude's Discretion
 - None
