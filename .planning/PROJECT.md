@@ -1,20 +1,12 @@
 # whatsapp-sync (Simplified watcher.js)
 
-## Current Milestone: v3.1 Text to DOCX
+## Current Milestone: none (between milestones)
 
-**Goal:** Text typed into the "send me" group arrives on the PC as a Word document instead of being ignored.
-
-**Target features:**
-- Each typed message (including links and replies) becomes its own `.docx` in `Documents/syncstaging/in`
-- The file is named from the first words of the text and never overwrites an existing file
-- The document holds the text exactly as typed, line breaks included, with nothing added
-- Strong Arabic support: Calibri as the default font, with right-to-left/right-aligned Arabic lines and left-to-right/left-aligned English lines
-- The original message is deleted from the group only after the file is saved
-- Photo/file captions, reactions and edits are handled as they are today
+v3.1 Text to DOCX shipped 2026-12-03 ([audit](./milestones/v3.1-MILESTONE-AUDIT.md)). The next milestone is not yet scoped.
 
 ## What This Is
 
-A simplified file synchronization integration that monitors specific WhatsApp groups and local folders. It downloads incoming files from the "send me" group to a local `in` folder and uploads outgoing files from a local `out` folder to the "receive me" group, cleaning up the source after each transfer. Uses `@whiskeysockets/baileys` instead of `whatsapp-web.js` for enhanced stability and rate-limit handling.
+A simplified file synchronization integration that monitors specific WhatsApp groups and local folders. It downloads incoming files from the "send me" group to a local `in` folder (saving typed messages there as Word documents) and uploads outgoing files from a local `out` folder to the "receive me" group, cleaning up the source after each transfer. Uses `@whiskeysockets/baileys` instead of `whatsapp-web.js` for enhanced stability and rate-limit handling.
 
 ## Core Value
 
@@ -39,10 +31,12 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 - [x] MIGR-03: Implemented Baileys inbound sync — v3.0
 - [x] MIGR-04: Implemented Baileys outbound sync — v3.0
 - [x] MIGR-05: Updated E2E Playwright tests for Baileys — v3.0
+- [x] Typed messages in "send me" are saved as `.docx` files in the `in` folder, then deleted from the group — v3.1
+- [x] Calibri documents with correct Arabic, English and mixed-direction layout — v3.1
 
 ### Active
 
-- [ ] Typed messages in "send me" are saved as `.docx` files in the `in` folder (v3.1)
+(None yet — planning next milestone)
 
 ### Known Issues
 
@@ -61,7 +55,9 @@ Since v3.0 the watcher has been hardened. chokidar was replaced by `fs.readdir` 
 
 Uploads and message deletes wait while disconnected and resume on reconnect. Uploads that keep failing back off and are parked in `syncstaging/failed/` after 5 attempts.
 
-Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inbound`, `queues`). `npm run test:e2e` runs the live Playwright suite against the real groups.
+v3.1 added the `docx` dependency. Its output was checked in Microsoft Word, and the user confirmed the live WhatsApp flow on 2026-12-03.
+
+Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inbound`, `queues`, `text-docx`). `npm run test:e2e` runs the live Playwright suite against the real groups.
 
 ## Constraints
 
@@ -78,12 +74,12 @@ Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inb
 | Strict file-type whitelist | Keep junk out of both groups and folders | ✓ Good (inbound mimetype aliasing fixed 2026-12-01) |
 | Fetch live WA Web version at startup | Baileys' built-in version goes stale and WhatsApp rejects it (405) | ✓ Good |
 | Atomic creds writes + refuse damaged login | `creds.json` cannot be regenerated; Baileys silently replaces a corrupt one | ✓ Good |
-| Typed text becomes one `.docx` per message in `IN_DIR` | Keeps the inbound pipeline unidirectional | — Pending |
-| Calibri for Arabic and English; direction set per line by its first letter | User needs strong Arabic support with correct alignment when languages switch | — Pending |
+| Typed text becomes one `.docx` per message in `IN_DIR` | Keeps the inbound pipeline unidirectional | ✓ Good |
+| Calibri for Arabic and English; direction set per line by its first letter | User needs strong Arabic support with correct alignment when languages switch | ✓ Good |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries.
 
 ---
-*Last updated: 2026-12-03 after starting milestone v3.1 Text to DOCX*
+*Last updated: 2026-12-03 after v3.1 milestone*

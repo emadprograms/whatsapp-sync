@@ -2,18 +2,17 @@
 gsd_state_version: "1.0"
 milestone: v3.1
 milestone_name: Text to DOCX
-current_phase: 6
-status: completed
-last_updated: "2026-12-03T06:04:51.541Z"
+status: Awaiting next milestone
+last_updated: "2026-12-03T06:05:42.631Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 6 complete
-state_head: 642e1f4ed0606a1ef7d110cf942b54dcee1173f3
+last_activity_desc: Milestone v3.1 completed and archived
+state_head: 936e2adb5dd162181025828ef7564300f1a09ed6
 progress:
   total_phases: 1
   completed_phases: 1
   total_plans: 1
   completed_plans: 1
-  percent: 100
+current_phase: 6
 ---
 
 # Project State
@@ -23,7 +22,7 @@ progress:
 See: .planning/PROJECT.md
 
 **Core value:** Reliable, unidirectional file transfers between WhatsApp and the local filesystem without complex bidirectional sync logic or race conditions.
-**Current focus:** v3.1 Text to DOCX (typed messages in "send me" saved as .docx in IN_DIR).
+**Current focus:** Between milestones. v3.1 (Text to DOCX) is shipped.
 
 ## Phase Status (v3.0, archived)
 
@@ -37,11 +36,10 @@ Audit: [v3.0-MILESTONE-AUDIT.md](./milestones/v3.0-MILESTONE-AUDIT.md)
 
 ## Current Position
 
-Phase: 6
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-12-03 — Phase 6 complete
-
+Phase: Milestone v3.1 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-03 — Milestone v3.1 completed and archived
 
 ### Post-milestone Maintenance
 
@@ -75,5 +73,5 @@ None. All review items in the [v3.0 audit](./milestones/v3.0-MILESTONE-AUDIT.md#
 
 ## Operator Next Steps
 
-- Re-run the live E2E suite (`npm run test:e2e`) with the watcher stopped
+
 - Start the next milestone with /gsd-new-milestone

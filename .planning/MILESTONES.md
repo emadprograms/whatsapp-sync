@@ -1,5 +1,15 @@
 # Milestones
 
+## v3.1 Text to DOCX (Shipped: 2026-12-03)
+
+**Phases completed:** 1 phase (Phase 6), 1 plan
+**Audit:** [milestones/v3.1-MILESTONE-AUDIT.md](./milestones/v3.1-MILESTONE-AUDIT.md)
+
+**Key accomplishments:**
+- Typed messages in "send me" now arrive in the `in` folder as Calibri Word documents with correct Arabic, English and mixed layout.
+
+---
+
 ## v3.0 Baileys Migration (Shipped: 2026-08-17)
 
 **Phases completed:** 5 phases (1 formal plan; the rest were executed directly), shipped in 9e24fca
