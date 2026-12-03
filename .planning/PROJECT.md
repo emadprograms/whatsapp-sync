@@ -1,8 +1,15 @@
 # whatsapp-sync (Simplified watcher.js)
 
-## Current Milestone: none (between milestones)
+## Current Milestone: v3.1 Text to DOCX
 
-v3.0 Baileys Migration shipped 2026-08-17 ([audit](./milestones/v3.0-MILESTONE-AUDIT.md)). v4.0 is not yet scoped; candidate work is listed in [ROADMAP.md](./ROADMAP.md#candidate-work-for-v40).
+**Goal:** Text typed into the "send me" group arrives on the PC as a Word document instead of being ignored.
+
+**Target features:**
+- Each typed message (including links and replies) becomes its own `.docx` in `Documents/syncstaging/in`
+- The file is named from the first words of the text and never overwrites an existing file
+- The document holds the text exactly as typed, line breaks included, with nothing added
+- The original message is deleted from the group only after the file is saved
+- Photo/file captions, reactions and edits are handled as they are today
 
 ## What This Is
 
@@ -34,7 +41,7 @@ Reliable, unidirectional file transfers between WhatsApp and the local filesyste
 
 ### Active
 
-(None yet — planning next milestone)
+- [ ] Typed messages in "send me" are saved as `.docx` files in the `in` folder (v3.1)
 
 ### Known Issues
 
@@ -57,7 +64,7 @@ Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inb
 
 ## Constraints
 
-- **Scope**: Code modifications — Restricted entirely to `watcher.js` and associated test files.
+- **Scope**: Code modifications — Restricted to `watcher.js` and associated test files, plus `package.json`/`package-lock.json` for the v3.1 Word-writing dependency and the matching README notes.
 
 ## Key Decisions
 
@@ -76,4 +83,4 @@ Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inb
 This document evolves at phase transitions and milestone boundaries.
 
 ---
-*Last updated: 2026-12-01 after v3.0 status review and code review*
+*Last updated: 2026-12-03 after starting milestone v3.1 Text to DOCX*

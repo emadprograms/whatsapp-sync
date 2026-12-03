@@ -1,18 +1,16 @@
 ---
-gsd_state_version: 1.0
-milestone: v3.0
-milestone_name: Baileys Migration
-current_phase: 0
-status: Awaiting next milestone
-last_updated: "2026-12-01T12:00:00.000Z"
-last_activity: 2026-12-01
-last_activity_desc: Reviewed v3.0 milestone status and code; reconciled planning docs
+gsd_state_version: "1.0"
+milestone: v3.1
+milestone_name: Text to DOCX
+status: planning
+last_updated: "2026-12-03T05:12:56.349Z"
+last_activity: 2026-12-03
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 1
-  completed_plans: 1
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -22,7 +20,7 @@ progress:
 See: .planning/PROJECT.md
 
 **Core value:** Reliable, unidirectional file transfers between WhatsApp and the local filesystem without complex bidirectional sync logic or race conditions.
-**Current focus:** Between milestones. v3.0 (Baileys Migration) is shipped; no v4.0 scope is defined yet.
+**Current focus:** v3.1 Text to DOCX (typed messages in "send me" saved as .docx in IN_DIR).
 
 ## Phase Status (v3.0, archived)
 
@@ -36,10 +34,11 @@ Audit: [v3.0-MILESTONE-AUDIT.md](./milestones/v3.0-MILESTONE-AUDIT.md)
 
 ## Current Position
 
-Phase: Milestone v3.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-01: v3.0 status review, code review, docs reconciled
+Status: Defining requirements
+Last activity: 2026-12-03 — Milestone v3.1 started
+
 
 ### Post-milestone Maintenance
 
