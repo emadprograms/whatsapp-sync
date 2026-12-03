@@ -3,6 +3,7 @@
 Syncs media between two WhatsApp groups and a local folder, using [Baileys](https://github.com/WhiskeySockets/Baileys).
 
 - **Inbound:** media posted in the "send me" group (`GROUP_ID`) is downloaded to `~/Documents/syncstaging/in`, then the message is deleted from the group.
+- **Typed text:** a message you type in "send me" is saved to the same folder as a Word document (`.docx`), then deleted from the group. See [Typed messages](#typed-messages).
 - **Outbound:** files dropped into `~/Documents/syncstaging/out` are uploaded to the "receive me" group (`RECEIVE_GROUP_ID`), then deleted locally.
 
 Only whitelisted file types are synced:
@@ -18,9 +19,21 @@ Only whitelisted file types are synced:
 
 Inbound file names come from the sender. They are reduced to a plain file name (no folders, no characters Windows rejects), always end in a whitelisted extension, and never overwrite an existing file in `in`.
 
+## Typed messages
+
+Every typed message (including links, replies and disappearing messages) becomes its own document in `~/Documents/syncstaging/in`.
+
+- **Content:** exactly your text, one paragraph per line, with nothing added. WhatsApp markers such as `*bold*` stay as typed.
+- **Font:** Calibri 14 pt for both Arabic and English.
+- **Direction:** set line by line from the first letter. Arabic lines are right-to-left and right-aligned; English lines are left-to-right and left-aligned. A line with no letters (only numbers or emoji) follows the line above it.
+- **File name:** the first 8 words (at most 80 characters), for example `Buy milk and eggs.docx`. If there are no letters or digits, it is `note_YYYY-MM-DD_HH-mm-ss.docx`. Existing files are never overwritten.
+- **Deletion:** the message is removed from the group only after the file is saved. If saving fails, it stays there and the error is logged.
+
+Captions on photos and files, reactions, edits and deletions do not create documents. Editing a message after it has been saved does not change the document.
+
 ## Setup
 
-Requires Node.js 18 or higher.
+Requires Node.js 20 or higher.
 
 ```sh
 npm install
@@ -49,7 +62,7 @@ On first run a `qr.png` is written to the project folder. Scan it from WhatsApp 
 ## Tests
 
 ```sh
-npm test          # offline unit tests (mocha): reconnect, auth-state, inbound, queues
+npm test          # offline unit tests (mocha): reconnect, auth-state, inbound, queues, text-docx
 npm run test:e2e  # live end-to-end tests (Playwright)
 ```
 
