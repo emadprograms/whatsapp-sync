@@ -196,11 +196,11 @@ describe('Inbound media pipeline', function () {
             expect(path.basename(savedPath)).to.match(/^\d+_dup\.pdf$/);
         });
 
-        it('ignores other chats and non-media messages', async function () {
+        it('ignores other chats and messages with neither media nor text', async function () {
             const otherChat = mediaMessage('imageMessage', { mimetype: 'image/jpeg' }, 'someone-else@g.us');
-            const text = { key: { remoteJid: GROUP, id: 'TEXT1' }, message: { conversation: 'hi' } };
+            const reaction = { key: { remoteJid: GROUP, id: 'REACT1' }, message: { reactionMessage: { text: '👍' } } };
 
-            const saved = await run([otherChat, text, { key: { remoteJid: GROUP } }]);
+            const saved = await run([otherChat, reaction, { key: { remoteJid: GROUP } }]);
 
             expect(saved).to.deep.equal([]);
             expect(deleted).to.deep.equal([]);

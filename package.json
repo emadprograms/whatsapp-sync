@@ -1,15 +1,16 @@
 {
   "name": "whatsapp-sync",
   "version": "1.0.0",
-  "description": "Syncs media between two WhatsApp groups and local in/out folders using Baileys",
+  "description": "Syncs media and typed notes between two WhatsApp groups and local in/out folders using Baileys",
   "main": "watcher.js",
   "scripts": {
     "start": "node watcher.js",
-    "test": "mocha tests/reconnect.test.js tests/auth-state.test.js tests/inbound.test.js tests/queues.test.js",
+    "test": "mocha tests/reconnect.test.js tests/auth-state.test.js tests/inbound.test.js tests/queues.test.js tests/text-docx.test.js",
     "test:e2e": "playwright test tests/true-watcher.spec.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "docx": "^9.16.2",
     "dotenv": "^16.0.3",
     "mime": "^3.0.0",
     "pino": "^10.3.1",
@@ -19,6 +20,7 @@
     "@hapi/boom": "^9.1.4",
     "@playwright/test": "^1.62.1",
     "chai": "^6.2.2",
+    "fflate": "^0.8.3",
     "mocha": "^11.8.0",
     "sinon": "^22.1.0"
   }

@@ -7,6 +7,8 @@ const {
     BufferJSON,
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
+const crypto = require('crypto');
+const { Document, Packer, Paragraph, TextRun, Tab } = require('docx');
 const fs = require('fs');
 const path = require('path');
 const mime = require('mime');
@@ -339,6 +341,218 @@ function uniqueInboundPath(inDir, filename) {
     return filePath;
 }
 
+// --- TYPED TEXT -> DOCX ---
+
+// Text the user typed, or null. Media captions, reactions, edits and deletions use
+// other message types and therefore give null.
+function getMessageText(msg) {
+    const message = msg?.message;
+    if (!message) return null;
+    if (message.ephemeralMessage) {
+        return getMessageText({ message: message.ephemeralMessage.message });
+    }
+    const text = message.conversation || message.extendedTextMessage?.text;
+    return typeof text === 'string' && text.trim() ? text : null;
+}
+
+const TEXT_NAME_MAX_WORDS = 8;
+const TEXT_NAME_MAX_LENGTH = 80;
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// File name from the first words of the text, e.g. "Buy milk and eggs.docx".
+function buildTextFilename(text, now = new Date()) {
+    const words = String(text)
+        .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '') // invisible direction controls
+        .replace(/[\p{Cc}\\/<>:"|?*]/gu, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, TEXT_NAME_MAX_WORDS)
+        .join(' ');
+    // Cut by code point so an emoji is never split in half
+    const shortened = Array.from(words).slice(0, TEXT_NAME_MAX_LENGTH).join('');
+    const base = /[\p{L}\p{N}]/u.test(shortened) ? sanitizeFilename(shortened) : '';
+    if (base) return `${base}.docx`;
+
+    const date = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const time = `${pad2(now.getHours())}-${pad2(now.getMinutes())}-${pad2(now.getSeconds())}`;
+    return `note_${date}_${time}.docx`;
+}
+
+const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+const ARABIC_LETTER = /(?=\p{L})\p{Script=Arabic}/u;
+// Arabic comma, semicolon, question mark, full stop and Arabic-Indic digits
+const ARABIC_MARKS_AND_DIGITS = /[\u060C\u061B\u061F\u06D4\u0660-\u066C\u06F0-\u06F9]/;
+const NUMBER_SEPARATOR = /^[.,:/\-]$/;
+const NUMBER_AFFIX = /^[%‰°$€£+\-#]$/;
+
+// 'rtl' / 'ltr' for characters that fix a direction on their own, otherwise null
+function strongDirection(char) {
+    if (char === '\u200F' || char === '\u061C') return 'rtl';
+    if (char === '\u200E') return 'ltr';
+    // The tatweel (elongation stroke) and Arabic ligature symbols are not letters of
+    // the Arabic script to Unicode properties, but they read right-to-left
+    if (char === '\u0640' || /(?=\p{S})\p{Script=Arabic}/u.test(char)) return 'rtl';
+    if (!/\p{L}/u.test(char)) return null;
+    return RTL_LETTER.test(char) ? 'rtl' : 'ltr';
+}
+
+// Direction of a line, decided by its first letter; null if it has none.
+function detectLineDirection(line) {
+    for (const char of line) {
+        const direction = strongDirection(char);
+        if (direction) return direction;
+    }
+    return null;
+}
+
+// Direction per line. A line without letters follows the line above; leading ones
+// follow the first letter in the message.
+function lineDirections(lines) {
+    const detected = lines.map(detectLineDirection);
+    let current = detected.find(Boolean) || 'ltr';
+    return detected.map((direction) => {
+        current = direction || current;
+        return current;
+    });
+}
+
+// Split a line into runs of one direction, so Word treats Arabic as right-to-left and
+// keeps English words and numbers left-to-right. The run texts add up to the line.
+function splitDirectionalRuns(line, paragraphDirection) {
+    const chars = Array.from(line);
+    const isDigit = chars.map((c) => /\p{Nd}/u.test(c) && !ARABIC_MARKS_AND_DIGITS.test(c));
+    const classes = chars.map((c, i) => {
+        if (ARABIC_MARKS_AND_DIGITS.test(c)) return 'rtl';
+        return isDigit[i] ? 'ltr' : strongDirection(c);
+    });
+
+    // "3.5", "12:30", "10%" and "$20" stay together as one left-to-right number
+    chars.forEach((c, i) => {
+        const between = NUMBER_SEPARATOR.test(c) && isDigit[i - 1] && isDigit[i + 1];
+        const attached = NUMBER_AFFIX.test(c) && (isDigit[i - 1] || isDigit[i + 1]);
+        if (between || attached) classes[i] = 'ltr';
+    });
+
+    // Combining marks (Arabic harakat, accents) belong to the character before them
+    for (let i = 1; i < chars.length; i++) {
+        if (/\p{M}/u.test(chars[i])) classes[i] = classes[i - 1];
+    }
+
+    // Spaces and punctuation join their neighbours when both sides agree,
+    // otherwise they take the direction of the paragraph
+    let lastLetter = paragraphDirection;
+    for (let i = 0; i < classes.length; i++) {
+        if (classes[i]) {
+            if (strongDirection(chars[i])) lastLetter = classes[i];
+            continue;
+        }
+        let end = i;
+        while (end < classes.length && !classes[end]) end++;
+        const before = i > 0 ? classes[i - 1] : paragraphDirection;
+        const after = end < classes.length ? classes[end] : paragraphDirection;
+        // In Arabic context "5 - 10" must read from the right, while numbers separated
+        // only by spaces (phone numbers) stay in the order they were typed
+        const arabicRange = lastLetter === 'rtl' && isDigit[i - 1] && isDigit[end]
+            && !/^\s+$/.test(chars.slice(i, end).join(''));
+        let direction = before === after ? before : paragraphDirection;
+        if (arabicRange) direction = 'rtl';
+        classes.fill(direction, i, end);
+        i = end - 1;
+    }
+
+    const runs = [];
+    chars.forEach((c, i) => {
+        const last = runs[runs.length - 1];
+        if (last && last.direction === classes[i]) last.text += c;
+        else runs.push({ text: c, direction: classes[i] });
+    });
+    return runs;
+}
+
+// Word runs for one directional segment. Text is passed as "text", never as a child
+// string: docx turns child strings such as "CURRENT" into page-number fields.
+function buildTextRuns({ text, direction }) {
+    const style = {};
+    if (direction === 'rtl') {
+        style.rightToLeft = true;
+        if (ARABIC_LETTER.test(text)) style.language = { bidirectional: 'ar-SA' };
+    }
+    return text.split('\t').flatMap((part, i) => [
+        ...(i > 0 ? [new TextRun({ ...style, children: [new Tab()] })] : []),
+        ...(part ? [new TextRun({ ...style, text: part })] : []),
+    ]);
+}
+
+const DOC_FONT = 'Calibri';
+const DOC_FONT_HALF_POINTS = 28; // 14 pt
+
+// A .docx (Buffer) holding exactly the typed text, one paragraph per line.
+async function buildTextDocument(text) {
+    const lines = String(text)
+        .toWellFormed()
+        .replace(/[\x00-\x08\x0E-\x1F\uFFFE\uFFFF]/g, '') // characters XML cannot hold
+        .split(/\r\n|[\n\r\v\f\u2028\u2029]/);
+    const directions = lineDirections(lines);
+
+    const doc = new Document({
+        styles: {
+            default: {
+                document: {
+                    run: {
+                        font: { ascii: DOC_FONT, hAnsi: DOC_FONT, cs: DOC_FONT, eastAsia: DOC_FONT },
+                        size: DOC_FONT_HALF_POINTS,
+                        sizeComplexScript: DOC_FONT_HALF_POINTS,
+                    },
+                },
+            },
+        },
+        sections: [{
+            // No explicit alignment: Word aligns to the start side, which is the right
+            // margin for a right-to-left paragraph and the left margin otherwise.
+            children: lines.map((line, i) => new Paragraph({
+                bidirectional: directions[i] === 'rtl',
+                // Also sets the direction of the paragraph mark, so empty lines match
+                run: directions[i] === 'rtl' ? { rightToLeft: true } : undefined,
+                children: splitDirectionalRuns(line, directions[i]).flatMap(buildTextRuns),
+            })),
+        }],
+    });
+
+    return Packer.toBuffer(doc);
+}
+
+// Save without ever overwriting a file or leaving a half-written one: write a temporary
+// file, reserve a free name, then rename over the reservation.
+async function saveInboundDocument(inDir, filename, buffer, now = Date.now()) {
+    const tmp = path.join(inDir, `.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    const root = path.resolve(inDir) + path.sep;
+    let reserved = null;
+    try {
+        fs.writeFileSync(tmp, buffer, { flag: 'wx' });
+        for (let attempt = 0; !reserved; attempt++) {
+            const prefix = attempt === 0 ? '' : attempt === 1 ? `${now}_` : `${now}_${attempt}_`;
+            const candidate = path.join(inDir, `${prefix}${filename}`);
+            if (!path.resolve(candidate).startsWith(root)) {
+                throw new Error(`Refusing to write outside IN_DIR: ${candidate}`);
+            }
+            try {
+                fs.closeSync(fs.openSync(candidate, 'wx'));
+                reserved = candidate;
+            } catch (err) {
+                if (err.code !== 'EEXIST' || attempt >= 1000) throw err;
+            }
+        }
+        await renameWithRetry(tmp, reserved);
+        return reserved;
+    } catch (err) {
+        for (const leftover of [tmp, reserved]) {
+            if (leftover) fs.rmSync(leftover, { force: true });
+        }
+        throw err;
+    }
+}
+
 function queueMessageDeletion(key) {
     deletionQueue.push({ key, attempts: 0 });
     processDeletionQueue();
@@ -358,6 +572,7 @@ async function processInboundMessages(messages, options = {}) {
         }
     ));
     const deleteMessage = options.deleteMessage || queueMessageDeletion;
+    const buildDocument = options.buildDocument || buildTextDocument;
     const saved = [];
 
     for (const msg of messages || []) {
@@ -370,7 +585,24 @@ async function processInboundMessages(messages, options = {}) {
         if (chatId !== groupId) continue;
 
         const mediaData = getMessageMedia(msg);
-        if (!mediaData) continue;
+        if (!mediaData) {
+            const text = getMessageText(msg);
+            if (!text) continue;
+
+            console.log('📝 Detected text in "send me" group. Creating document...');
+            try {
+                const buffer = await buildDocument(text);
+                const filePath = await saveInboundDocument(inDir, buildTextFilename(text, options.now), buffer);
+                console.log(`✅ Saved document to IN_DIR: ${filePath}`);
+                saved.push(filePath);
+
+                // Only after the file is safely on disk
+                deleteMessage(msg.key);
+            } catch (err) {
+                console.error('❌ Failed to save typed message as a document (message kept):', err);
+            }
+            continue;
+        }
 
         // Decide on the type before downloading anything
         const filename = buildInboundFilename(mediaData.content, msg.key.id);
@@ -783,6 +1015,12 @@ module.exports = {
     createAtomicCredsSaver,
     waitForPendingAuthWrites,
     getMessageMedia,
+    getMessageText,
+    buildTextFilename,
+    detectLineDirection,
+    splitDirectionalRuns,
+    buildTextDocument,
+    saveInboundDocument,
     isAllowedFile,
     extensionForMimetype,
     sanitizeFilename,
