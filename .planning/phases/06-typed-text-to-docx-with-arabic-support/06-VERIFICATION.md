@@ -1,7 +1,7 @@
 ---
 phase: 06-typed-text-to-docx-with-arabic-support
 verified: 2026-12-03T05:40:00Z
-status: human_needed
+status: passed
 score: 5/5 must-haves verified offline
 behavior_unverified: 0
 human_verification:
@@ -13,7 +13,9 @@ human_verification:
 # Phase 6 Verification Report
 
 **Phase Goal:** Text typed into "send me" arrives in the `in` folder as a Word document that reads correctly in Arabic, English and a mix of both
-**Status:** human_needed (live WhatsApp round trip not run)
+**Status:** passed
+
+**Human verification (2026-12-03):** the user restarted the watcher, sent a message in the real "send me" group and confirmed the document appeared, looked right in Word and the message was deleted.
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|

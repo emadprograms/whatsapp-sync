@@ -8,7 +8,7 @@
 
 ## Phases
 
-- [ ] **Phase 6: Typed text to DOCX with Arabic support** - Typed messages in "send me" arrive in the `in` folder as Calibri Word documents
+- [x] **Phase 6: Typed text to DOCX with Arabic support** - Typed messages in "send me" arrive in the `in` folder as Calibri Word documents (completed 2026-12-03)
 
 ## Phase Details
 
@@ -44,7 +44,7 @@
 | 3. Implement Baileys inbound sync (send me -> IN_DIR) | v3.0 | 1/1 | Complete | 2026-08-17 |
 | 4. Implement Baileys outbound sync (OUT_DIR -> receive me) | v3.0 | 0/0 | Complete | 2026-08-17 |
 | 5. Update E2E Playwright tests for Baileys | v3.0 | 0/0 | Complete | 2026-08-17 |
-| 6. Typed text to DOCX with Arabic support | v3.1 | 0/0 | Not started | - |
+| 6. Typed text to DOCX with Arabic support | v3.1 | 1/1 | Complete    | 2026-12-03 |
 
 ## Candidate Work for v4.0
 

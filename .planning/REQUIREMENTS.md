@@ -7,29 +7,29 @@
 
 ### Text Capture
 
-- [ ] **TEXT-01**: Text the user types in "send me" (including links, replies and disappearing messages) is saved to the `in` folder as a `.docx`
-- [ ] **TEXT-02**: Messages in other chats, media captions, reactions, edits and deletions create no document
+- [x] **TEXT-01**: Text the user types in "send me" (including links, replies and disappearing messages) is saved to the `in` folder as a `.docx`
+- [x] **TEXT-02**: Messages in other chats, media captions, reactions, edits and deletions create no document
 
 ### Document
 
-- [ ] **DOCX-01**: User gets one separate `.docx` per typed message, and it opens in Word
-- [ ] **DOCX-02**: The document holds the exact text (line breaks, emoji, all languages) with nothing added
-- [ ] **DOCX-03**: The file is named from the first words of the text (Arabic or English), with a Windows-safe name, a fallback name when there are no usable words, and no overwriting of existing files
+- [x] **DOCX-01**: User gets one separate `.docx` per typed message, and it opens in Word
+- [x] **DOCX-02**: The document holds the exact text (line breaks, emoji, all languages) with nothing added
+- [x] **DOCX-03**: The file is named from the first words of the text (Arabic or English), with a Windows-safe name, a fallback name when there are no usable words, and no overwriting of existing files
 
 ### Arabic and Layout
 
-- [ ] **FONT-01**: Calibri is the default font for both Arabic and English text
-- [ ] **BIDI-01**: Arabic lines are right-to-left and right-aligned; English lines are left-to-right and left-aligned; direction switches line by line
-- [ ] **BIDI-02**: On a mixed line, the language of the first letter sets direction and alignment; the other language, numbers and punctuation still read in the correct order
+- [x] **FONT-01**: Calibri is the default font for both Arabic and English text
+- [x] **BIDI-01**: Arabic lines are right-to-left and right-aligned; English lines are left-to-right and left-aligned; direction switches line by line
+- [x] **BIDI-02**: On a mixed line, the language of the first letter sets direction and alignment; the other language, numbers and punctuation still read in the correct order
 
 ### Cleanup
 
-- [ ] **CLEAN-01**: The typed message is deleted from the group only after the file is saved; if saving fails, the message stays and the error is logged
+- [x] **CLEAN-01**: The typed message is deleted from the group only after the file is saved; if saving fails, the message stays and the error is logged
 
 ### Quality
 
-- [ ] **QUAL-01**: Offline tests cover text-to-document behaviour, including Arabic and mixed text, and the existing tests still pass
-- [ ] **QUAL-02**: The README describes the new behaviour
+- [x] **QUAL-01**: Offline tests cover text-to-document behaviour, including Arabic and mixed text, and the existing tests still pass
+- [x] **QUAL-02**: The README describes the new behaviour
 
 ## Future Requirements
 
@@ -52,17 +52,17 @@ Not scheduled.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TEXT-01 | Phase 6 | Pending |
-| TEXT-02 | Phase 6 | Pending |
-| DOCX-01 | Phase 6 | Pending |
-| DOCX-02 | Phase 6 | Pending |
-| DOCX-03 | Phase 6 | Pending |
-| FONT-01 | Phase 6 | Pending |
-| BIDI-01 | Phase 6 | Pending |
-| BIDI-02 | Phase 6 | Pending |
-| CLEAN-01 | Phase 6 | Pending |
-| QUAL-01 | Phase 6 | Pending |
-| QUAL-02 | Phase 6 | Pending |
+| TEXT-01 | Phase 6 | Complete |
+| TEXT-02 | Phase 6 | Complete |
+| DOCX-01 | Phase 6 | Complete |
+| DOCX-02 | Phase 6 | Complete |
+| DOCX-03 | Phase 6 | Complete |
+| FONT-01 | Phase 6 | Complete |
+| BIDI-01 | Phase 6 | Complete |
+| BIDI-02 | Phase 6 | Complete |
+| CLEAN-01 | Phase 6 | Complete |
+| QUAL-01 | Phase 6 | Complete |
+| QUAL-02 | Phase 6 | Complete |
 
 **Coverage:**
 - v3.1 requirements: 11 total
