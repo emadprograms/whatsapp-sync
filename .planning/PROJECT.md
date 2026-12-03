@@ -8,6 +8,7 @@
 - Each typed message (including links and replies) becomes its own `.docx` in `Documents/syncstaging/in`
 - The file is named from the first words of the text and never overwrites an existing file
 - The document holds the text exactly as typed, line breaks included, with nothing added
+- Strong Arabic support: Calibri as the default font, with right-to-left/right-aligned Arabic lines and left-to-right/left-aligned English lines
 - The original message is deleted from the group only after the file is saved
 - Photo/file captions, reactions and edits are handled as they are today
 
@@ -77,6 +78,8 @@ Tests: `npm test` runs the offline mocha suites (`reconnect`, `auth-state`, `inb
 | Strict file-type whitelist | Keep junk out of both groups and folders | ✓ Good (inbound mimetype aliasing fixed 2026-12-01) |
 | Fetch live WA Web version at startup | Baileys' built-in version goes stale and WhatsApp rejects it (405) | ✓ Good |
 | Atomic creds writes + refuse damaged login | `creds.json` cannot be regenerated; Baileys silently replaces a corrupt one | ✓ Good |
+| Typed text becomes one `.docx` per message in `IN_DIR` | Keeps the inbound pipeline unidirectional | — Pending |
+| Calibri for Arabic and English; direction set per line by its first letter | User needs strong Arabic support with correct alignment when languages switch | — Pending |
 
 ## Evolution
 
